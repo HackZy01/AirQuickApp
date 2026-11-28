@@ -69,6 +69,11 @@ class AppBridge {
         private set
     var logsError by mutableStateOf("")
         private set
+    var onboarding by mutableStateOf(false)
+        private set
+
+    var reduceMotion by mutableStateOf(false)
+        private set
 
     // Keep the latest transfer visible even if its peer disappears from discovery.
     val sendPeers: List<Peer> get() {
@@ -103,6 +108,8 @@ class AppBridge {
                 sharePreparing = false
             }
             "sharePreparation" -> (event["preparing"] as? JsonPrimitive)?.booleanOrNull?.let { sharePreparing = it }
+            "onboarding" -> (event["show"] as? JsonPrimitive)?.booleanOrNull?.let { onboarding = it }
+            "accessibility" -> (event["reduceMotion"] as? JsonPrimitive)?.booleanOrNull?.let { reduceMotion = it }
             "selectionThumbnail" -> {
                 val urls = event.array("urls").map { (it as? JsonPrimitive)?.contentOrNull }
                 if (selection.isNotEmpty() && urls == selection.map { it.url }) {
@@ -181,6 +188,11 @@ class AppBridge {
         command("clearLogs")
     }
     fun exportLogs() = command("exportLogs")
+    fun completeOnboarding() {
+        if (!onboarding) return
+        onboarding = false
+        command("onboardingSeen")
+    }
     fun clearError() { error = null }
     fun setDeviceName(name: String): Boolean {
         val normalized = name.trim()

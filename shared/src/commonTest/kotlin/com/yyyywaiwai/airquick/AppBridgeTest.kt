@@ -386,4 +386,42 @@ class AppBridgeTest {
         bridge.update("""{"type":"sharePreparation","preparing":false}""")
         assertFalse(bridge.sharePreparing)
     }
+
+    @Test fun onboardingIsHiddenUntilNativeAsksForIt() {
+        val bridge = AppBridge()
+        assertFalse(bridge.onboarding)
+        bridge.update("""{"type":"onboarding","show":true}""")
+        assertTrue(bridge.onboarding)
+        bridge.update("""{"type":"onboarding"}""")
+        bridge.update("""{"type":"onboarding","show":"yes"}""")
+        assertTrue(bridge.onboarding)
+        bridge.update("""{"type":"onboarding","show":false}""")
+        assertFalse(bridge.onboarding)
+    }
+
+    @Test fun completingOnboardingNotifiesNativeOnce() {
+        val bridge = AppBridge()
+        val commands = mutableListOf<String>()
+        bridge.onCommand = { commands.add(it) }
+        bridge.completeOnboarding()
+        assertTrue(commands.isEmpty())
+        bridge.update("""{"type":"onboarding","show":true}""")
+        bridge.completeOnboarding()
+        assertFalse(bridge.onboarding)
+        assertEquals("onboardingSeen", Json.parseToJsonElement(commands.single()).jsonObject["action"]?.jsonPrimitive?.content)
+        bridge.completeOnboarding()
+        assertEquals(1, commands.size)
+    }
+
+    @Test fun reduceMotionFollowsNativeAccessibilityEvents() {
+        val bridge = AppBridge()
+        assertFalse(bridge.reduceMotion)
+        bridge.update("""{"type":"accessibility","reduceMotion":true}""")
+        assertTrue(bridge.reduceMotion)
+        bridge.update("""{"type":"accessibility","reduceMotion":"yes"}""")
+        bridge.update("""{"type":"accessibility"}""")
+        assertTrue(bridge.reduceMotion)
+        bridge.update("""{"type":"accessibility","reduceMotion":false}""")
+        assertFalse(bridge.reduceMotion)
+    }
 }

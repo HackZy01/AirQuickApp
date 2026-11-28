@@ -2,6 +2,13 @@
 
 package com.yyyywaiwai.airquick
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.*
@@ -22,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
@@ -69,8 +77,11 @@ fun AirQuickApp(bridge: AppBridge) {
     var page by rememberSaveable { mutableStateOf("main") }
     var menu by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { bridge.command("status"); bridge.command("listDownloads") }
-    LaunchedEffect(tab, page) {
+    LaunchedEffect(bridge.onboarding) {
+        if (!bridge.onboarding) { bridge.command("status"); bridge.command("listDownloads") }
+    }
+    LaunchedEffect(tab, page, bridge.onboarding) {
+        if (bridge.onboarding) return@LaunchedEffect
         if (page == "main") {
             when (tab) {
                 "receive" -> bridge.selectTab(true)
@@ -86,54 +97,96 @@ fun AirQuickApp(bridge: AppBridge) {
             bridge.command("stopDiscovery")
         }
     }
+    val mainScroll = rememberScrollState()
     MaterialExpressiveTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (page != "main") IconButton(onClick = {
-                        page = if (page == "licenses") "settings" else "main"
-                    }, modifier = Modifier.size(40.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)) { QIcon("back", stringResource(Res.string.back)) }
-                    Text(when (page) { "downloads" -> stringResource(Res.string.downloads); "settings" -> stringResource(Res.string.settings); "licenses" -> stringResource(Res.string.licenses); else -> "AirQuickApp" },
-                        Modifier.weight(1f).padding(start = if (page == "main") 0.dp else 20.dp), fontSize = 23.sp, fontWeight = FontWeight.Medium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    IconButton(onClick = { help = true }) { QIcon("help", stringResource(Res.string.help)) }
-                    Box {
-                        IconButton(onClick = { menu = true }) { QIcon("more", stringResource(Res.string.more_options)) }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text(stringResource(Res.string.settings)) }, onClick = { menu = false; page = "settings" })
-                            DropdownMenuItem(text = { Text(stringResource(Res.string.downloads)) }, onClick = { menu = false; page = "downloads"; bridge.command("listDownloads") })
-                        }
-                    }
-                }
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                    if (page == "main" && tab == "logs") {
-                        LogsContent(bridge)
-                    } else {
-                        Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 20.dp, bottom = 24.dp)) {
-                            when (page) {
-                                "downloads" -> Downloads(bridge)
-                                "settings" -> Settings(bridge) { page = "licenses" }
-                                "licenses" -> Licenses()
-                                else -> {
-                                    SectionLabel(stringResource(Res.string.display_name))
-                                    IdentityCard(bridge.deviceName, bridge.deviceType)
-                                    if (tab == "receive") ReceiveContent(bridge) { page = "downloads"; bridge.command("listDownloads") }
-                                    else SendContent(bridge)
+        CompositionLocalProvider(LocalReduceMotion provides bridge.reduceMotion) {
+            val onboardingTransition = aqOnboardingTransition()
+            val (axisForward, axisBackward) = aqSharedAxisTransitions()
+            AnimatedContent(targetState = bridge.onboarding, transitionSpec = { onboardingTransition }, label = "onboarding") { shown ->
+                if (shown) OnboardingScreen(bridge.deviceType) { bridge.completeOnboarding() }
+                else Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                        Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AnimatedVisibility(visible = page != "main", enter = aqFadeScaleIn(), exit = aqFadeScaleOut()) {
+                                IconButton(onClick = {
+                                    page = if (page == "licenses") "settings" else "main"
+                                }, modifier = Modifier.size(40.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)) { QIcon("back", stringResource(Res.string.back)) }
+                            }
+                            val titlePadding by animateDpAsState(if (page == "main") 0.dp else 20.dp, aqSpatial())
+                            Crossfade(
+                                targetState = when (page) { "downloads" -> stringResource(Res.string.downloads); "settings" -> stringResource(Res.string.settings); "licenses" -> stringResource(Res.string.licenses); else -> "AirQuickApp" },
+                                modifier = Modifier.weight(1f),
+                                animationSpec = aqEffects(),
+                            ) { title ->
+                                Text(title, Modifier.padding(start = titlePadding), fontSize = 23.sp, fontWeight = FontWeight.Medium,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(onClick = { help = true }) { QIcon("help", stringResource(Res.string.help)) }
+                            Box {
+                                IconButton(onClick = { menu = true }) { QIcon("more", stringResource(Res.string.more_options)) }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    DropdownMenuItem(text = { Text(stringResource(Res.string.settings)) }, onClick = { menu = false; page = "settings" })
+                                    DropdownMenuItem(text = { Text(stringResource(Res.string.downloads)) }, onClick = { menu = false; page = "downloads"; bridge.command("listDownloads") })
                                 }
+                            }
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                            AnimatedContent(
+                                targetState = page,
+                                transitionSpec = { if (pageDepth(targetState) > pageDepth(initialState)) axisForward else axisBackward },
+                                label = "page",
+                            ) { shownPage ->
+                                if (shownPage == "main") {
+                                    AnimatedContent(
+                                        targetState = tab == "logs",
+                                        transitionSpec = { if (targetState) axisForward else axisBackward },
+                                        label = "logsTab",
+                                    ) { logs ->
+                                        if (logs) LogsContent(bridge)
+                                        else Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().verticalScroll(mainScroll).padding(horizontal = 16.dp).padding(top = 20.dp, bottom = 24.dp)) {
+                                            SectionLabel(stringResource(Res.string.display_name))
+                                            IdentityCard(bridge.deviceName, bridge.deviceType)
+                                            AnimatedContent(
+                                                targetState = tab,
+                                                transitionSpec = { if (tabIndex(targetState) > tabIndex(initialState)) axisForward else axisBackward },
+                                                label = "tab",
+                                            ) { shownTab ->
+                                                Column {
+                                                    if (shownTab == "receive") ReceiveContent(bridge) { page = "downloads"; bridge.command("listDownloads") }
+                                                    else SendContent(bridge)
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 20.dp, bottom = 24.dp)) {
+                                        when (shownPage) {
+                                            "downloads" -> Downloads(bridge)
+                                            "settings" -> Settings(bridge) { page = "licenses" }
+                                            else -> Licenses()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        AnimatedVisibility(visible = page == "main", enter = aqSlideBarIn(), exit = aqSlideBarOut()) {
+                            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp, windowInsets = WindowInsets(0, 0, 0, 0)) {
+                                NavigationBarItem(selected = tab == "receive", onClick = { tab = "receive" }, icon = { Crossfade(tab == "receive", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "download" else "download_outline", stringResource(Res.string.receive), 26) } }, label = { Text(stringResource(Res.string.receive), fontSize = 14.sp) })
+                                NavigationBarItem(selected = tab == "send", onClick = { tab = "send" }, icon = { Crossfade(tab == "send", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "upload" else "upload_outline", stringResource(Res.string.send), 26) } }, label = { Text(stringResource(Res.string.send), fontSize = 14.sp) })
+                                NavigationBarItem(selected = tab == "logs", onClick = { tab = "logs" }, icon = { Crossfade(tab == "logs", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "logs" else "logs_outline", stringResource(Res.string.logs), 26) } }, label = { Text(stringResource(Res.string.logs), fontSize = 14.sp) })
                             }
                         }
                     }
                 }
-                if (page == "main") NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp, windowInsets = WindowInsets(0, 0, 0, 0)) {
-                    NavigationBarItem(selected = tab == "receive", onClick = { tab = "receive" }, icon = { QIcon(if (tab == "receive") "download" else "download_outline", stringResource(Res.string.receive), 26) }, label = { Text(stringResource(Res.string.receive), fontSize = 14.sp) })
-                    NavigationBarItem(selected = tab == "send", onClick = { tab = "send" }, icon = { QIcon(if (tab == "send") "upload" else "upload_outline", stringResource(Res.string.send), 26) }, label = { Text(stringResource(Res.string.send), fontSize = 14.sp) })
-                    NavigationBarItem(selected = tab == "logs", onClick = { tab = "logs" }, icon = { QIcon(if (tab == "logs") "logs" else "logs_outline", stringResource(Res.string.logs), 26) }, label = { Text(stringResource(Res.string.logs), fontSize = 14.sp) })
-                }
             }
+            AppDialogs(bridge, help) { help = false }
         }
-        AppDialogs(bridge, help) { help = false }
     }
 }
+
+private fun pageDepth(page: String): Int = when (page) { "main" -> 0; "licenses" -> 2; else -> 1 }
+
+private fun tabIndex(tab: String): Int = when (tab) { "receive" -> 0; "send" -> 1; else -> 2 }
 
 @Composable
 fun AirQuickShareScreen(bridge: AppBridge, onClose: () -> Unit) {
@@ -143,6 +196,7 @@ fun AirQuickShareScreen(bridge: AppBridge, onClose: () -> Unit) {
         bridge.command("startDiscovery")
     }
     MaterialExpressiveTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
+        CompositionLocalProvider(LocalReduceMotion provides bridge.reduceMotion) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -170,6 +224,7 @@ fun AirQuickShareScreen(bridge: AppBridge, onClose: () -> Unit) {
             }
         }
         AppDialogs(bridge, help) { help = false }
+        }
     }
 }
 
@@ -188,7 +243,7 @@ private fun AppDialogs(bridge: AppBridge, help: Boolean, onDismissHelp: () -> Un
             onDismissRequest = onDismissHelp,
             icon = { QIcon("share", null, 36, MaterialTheme.colorScheme.primary) },
             title = { Text("AirQuickApp") },
-            text = { Text(stringResource(Res.string.help_description)) },
+            text = { HelpContent(bridge.deviceType) },
             confirmButton = { TextButton(onClick = onDismissHelp) { Text(stringResource(Res.string.ok)) } },
         )
     }
@@ -230,12 +285,18 @@ private fun ReceiveContent(bridge: AppBridge, openDownloads: () -> Unit) {
     Spacer(Modifier.height(24.dp))
     SectionLabel(stringResource(Res.string.shared_with_you))
     val incoming = bridge.transfers.lastOrNull { it.direction == "incoming" }
-    if (incoming != null) IncomingCard(incoming, bridge, openDownloads)
-    else Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(24.dp).heightIn(min = 120.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
-            ReceiveReadyMark(bridge.receiving)
-            Spacer(Modifier.height(12.dp))
-            Text(if (bridge.receiving) stringResource(Res.string.waiting_to_receive) else stringResource(Res.string.preparing_to_receive), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp)
+    val lastIncomingById = remember { mutableMapOf<String, Transfer>() }
+    if (incoming != null) lastIncomingById[incoming.id] = incoming
+    val cardSwap = aqFadeSwap()
+    AnimatedContent(targetState = incoming?.id, transitionSpec = { cardSwap }, label = "incoming") { id ->
+        val transfer = id?.let { lastIncomingById[it] }
+        if (transfer != null) IncomingCard(transfer, bridge, openDownloads)
+        else Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(24.dp).heightIn(min = 120.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
+                ReceiveReadyMark(bridge.receiving)
+                Spacer(Modifier.height(12.dp))
+                Text(if (bridge.receiving) stringResource(Res.string.waiting_to_receive) else stringResource(Res.string.preparing_to_receive), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp)
+            }
         }
     }
     Spacer(Modifier.height(24.dp))
@@ -255,11 +316,15 @@ private fun ReceiveContent(bridge: AppBridge, openDownloads: () -> Unit) {
 @Composable
 private fun ReceiveReadyMark(ready: Boolean) {
     Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
-        if (ready) {
-            val pulse = rememberInfiniteTransition(label = "receive-ready")
-            // shortcut: pulse timing is approximate; replace after measuring the original animation.
-            val scale by pulse.animateFloat(.65f, 1f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "pulse")
-            Box(Modifier.fillMaxSize().scale(scale).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = .65f), CircleShape))
+        AnimatedVisibility(visible = ready, enter = aqFadeScaleIn(), exit = aqFadeScaleOut()) {
+            if (LocalReduceMotion.current) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = .65f), CircleShape))
+            } else {
+                val pulse = rememberInfiniteTransition(label = "receive-ready")
+                // shortcut: pulse timing is approximate; replace after measuring the original animation.
+                val scale by pulse.animateFloat(.65f, 1f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "pulse")
+                Box(Modifier.fillMaxSize().scale(scale).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = .65f), CircleShape))
+            }
         }
         QIcon("share", null, 40, MaterialTheme.colorScheme.primary)
     }
@@ -267,55 +332,81 @@ private fun ReceiveReadyMark(ready: Boolean) {
 
 @Composable
 private fun IncomingCard(transfer: Transfer, bridge: AppBridge, openDownloads: () -> Unit) {
-    Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), contentAlignment = Alignment.Center) { QIcon("phone", null, 24, MaterialTheme.colorScheme.primary) }
-                Column(Modifier.weight(1f)) {
-                    Text(transfer.name.ifBlank { stringResource(Res.string.nearby_device) }, fontSize = 20.sp, fontWeight = FontWeight.Medium)
-                    Text(when (transfer.state) {
-                        "consent" -> stringResource(Res.string.accept_request)
-                        "finished" -> stringResource(Res.string.received)
-                        "failed" -> stringResource(Res.string.sharing_failed)
-                        "cancelled" -> stringResource(Res.string.sharing_cancelled)
-                        "cancelling" -> stringResource(Res.string.cancelling_share)
-                        "responding" -> stringResource(Res.string.starting_receive)
-                        "saving" -> stringResource(Res.string.saving_photos)
-                        else -> stringResource(Res.string.receiving)
-                    }, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (transfer.terminal) IconButton(onClick = { bridge.dismissTransfer(transfer.id) }) { QIcon("close", stringResource(Res.string.close)) }
-            }
-            Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(12.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    MediaPreview(transfer.thumbnail)
+    val actionSwap = aqFadeSwap()
+    Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().animateContentSize(aqSpatial())) {
+        Column(Modifier.padding(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), contentAlignment = Alignment.Center) { QIcon("phone", null, 24, MaterialTheme.colorScheme.primary) }
                     Column(Modifier.weight(1f)) {
-                        Text(if (transfer.files.isNotEmpty()) pluralStringResource(Res.plurals.file_summary, transfer.files.size, transfer.files.size, formatSize(transfer.files.sumOf { it.size })) else transfer.description.ifBlank { stringResource(Res.string.sharing_request) }, fontSize = 14.sp)
-                        transfer.files.take(3).forEach { Text(it.name, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        Text(transfer.name.ifBlank { stringResource(Res.string.nearby_device) }, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+                        Crossfade(targetState = transfer.state, animationSpec = aqEffects()) { state ->
+                            Text(when (state) {
+                                "consent" -> stringResource(Res.string.accept_request)
+                                "finished" -> stringResource(Res.string.received)
+                                "failed" -> stringResource(Res.string.sharing_failed)
+                                "cancelled" -> stringResource(Res.string.sharing_cancelled)
+                                "cancelling" -> stringResource(Res.string.cancelling_share)
+                                "responding" -> stringResource(Res.string.starting_receive)
+                                "saving" -> stringResource(Res.string.saving_photos)
+                                else -> stringResource(Res.string.receiving)
+                            }, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
-                    if (transfer.state != "consent") TransferIndicator(transfer, size = 24, strokeWidth = 2)
+                    if (transfer.terminal) IconButton(onClick = { bridge.dismissTransfer(transfer.id) }) { QIcon("close", stringResource(Res.string.close)) }
+                }
+                Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(12.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        MediaPreview(transfer.thumbnail)
+                        Column(Modifier.weight(1f)) {
+                            Text(if (transfer.files.isNotEmpty()) pluralStringResource(Res.plurals.file_summary, transfer.files.size, transfer.files.size, formatSize(transfer.files.sumOf { it.size })) else transfer.description.ifBlank { stringResource(Res.string.sharing_request) }, fontSize = 14.sp)
+                            transfer.files.take(3).forEach { Text(it.name, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        }
+                        if (transfer.state != "consent") TransferIndicator(transfer, size = 24, strokeWidth = 2)
+                    }
                 }
             }
-            if (transfer.state == "consent") {
-                if (transfer.pin.isNotBlank()) Text(stringResource(Res.string.confirmation_code, transfer.pin), fontSize = 22.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
-                Text(stringResource(Res.string.check_pin), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = { bridge.respond(transfer, false) }, modifier = Modifier.weight(1f)) { Text(stringResource(Res.string.decline)) }
-                    Button(onClick = { bridge.respond(transfer, true) }, modifier = Modifier.weight(1f)) { Text(stringResource(Res.string.accept)) }
+            val actionGroup = when {
+                transfer.state == "consent" -> "consent"
+                transfer.state == "finished" -> "finished"
+                transfer.state == "failed" -> "failed"
+                !transfer.terminal && transfer.state != "saving" -> "running"
+                else -> "none"
+            }
+            AnimatedContent(targetState = actionGroup, transitionSpec = { actionSwap }, label = "actions") { group ->
+                when (group) {
+                    "consent" -> Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                        Spacer(Modifier.height(0.dp))
+                        if (transfer.pin.isNotBlank()) Text(stringResource(Res.string.confirmation_code, transfer.pin), fontSize = 22.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
+                        Text(stringResource(Res.string.check_pin), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            OutlinedButton(onClick = { bridge.respond(transfer, false) }, modifier = Modifier.weight(1f)) { Text(stringResource(Res.string.decline)) }
+                            Button(onClick = { bridge.respond(transfer, true) }, modifier = Modifier.weight(1f)) { Text(stringResource(Res.string.accept)) }
+                        }
+                    }
+                    "finished" -> Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                        Spacer(Modifier.height(0.dp))
+                        val photoMessages = photoSaveMessages(transfer)
+                        if (photoMessages.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            photoMessages.forEach { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp) }
+                        }
+                        transfer.urls.filter { it.startsWith("https://", true) || it.startsWith("http://", true) }.forEach { url ->
+                            Text(url, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+                            TextButton(onClick = { bridge.openURL(url) }) { Text(stringResource(Res.string.open_link)) }
+                        }
+                        if (hasDownloadableFiles(transfer)) Button(onClick = openDownloads, modifier = Modifier.fillMaxWidth()) { Text(stringResource(Res.string.show_downloads)) }
+                    }
+                    "running" -> Column {
+                        Spacer(Modifier.height(24.dp))
+                        OutlinedButton(onClick = { bridge.cancel(transfer) }, modifier = Modifier.fillMaxWidth(), enabled = transfer.state != "cancelling") { Text(stringResource(Res.string.cancel)) }
+                    }
+                    "failed" -> Column {
+                        Spacer(Modifier.height(24.dp))
+                        Text(errorMessage(transfer.error), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    }
+                    else -> {}
                 }
-            } else if (transfer.state == "finished") {
-                val photoMessages = photoSaveMessages(transfer)
-                if (photoMessages.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    photoMessages.forEach { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp) }
-                }
-                transfer.urls.filter { it.startsWith("https://", true) || it.startsWith("http://", true) }.forEach { url ->
-                    Text(url, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
-                    TextButton(onClick = { bridge.openURL(url) }) { Text(stringResource(Res.string.open_link)) }
-                }
-                if (hasDownloadableFiles(transfer)) Button(onClick = openDownloads, modifier = Modifier.fillMaxWidth()) { Text(stringResource(Res.string.show_downloads)) }
-            } else if (!transfer.terminal && transfer.state != "saving") {
-                OutlinedButton(onClick = { bridge.cancel(transfer) }, modifier = Modifier.fillMaxWidth(), enabled = transfer.state != "cancelling") { Text(stringResource(Res.string.cancel)) }
-            } else if (transfer.state == "failed") Text(errorMessage(transfer.error), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            }
         }
     }
 }
@@ -340,15 +431,17 @@ internal fun hasDownloadableFiles(transfer: Transfer): Boolean =
 private fun SendContent(bridge: AppBridge, shareMode: Boolean = false) {
     var expanded by remember { mutableStateOf(false) }
     Spacer(Modifier.height(20.dp))
-    Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().animateContentSize(aqSpatial())) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (bridge.selectionThumbnail.isNotEmpty()) MediaPreview(bridge.selectionThumbnail)
-                else Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.surfaceContainer, CircleShape), contentAlignment = Alignment.Center) {
-                    if (shareMode && bridge.sharePreparing && bridge.selection.isEmpty()) {
-                        CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp, strokeCap = StrokeCap.Round)
-                    } else {
-                        QIcon(if (bridge.selection.isEmpty()) "file" else "check", null)
+                Crossfade(targetState = bridge.selectionThumbnail.isNotEmpty(), animationSpec = aqEffects(), label = "thumbnail") { hasThumbnail ->
+                    if (hasThumbnail) MediaPreview(bridge.selectionThumbnail)
+                    else Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.surfaceContainer, CircleShape), contentAlignment = Alignment.Center) {
+                        if (shareMode && bridge.sharePreparing && bridge.selection.isEmpty()) {
+                            CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp, strokeCap = StrokeCap.Round)
+                        } else {
+                            QIcon(if (bridge.selection.isEmpty()) "file" else "check", null)
+                        }
                     }
                 }
                 Column(Modifier.weight(1f)) {
@@ -366,61 +459,88 @@ private fun SendContent(bridge: AppBridge, shareMode: Boolean = false) {
                 }
                 if (bridge.selection.isNotEmpty()) IconButton(onClick = { expanded = !expanded }) {
                     Box(Modifier.size(width = 28.dp, height = 40.dp).background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                        QIcon(if (expanded) "up" else "down", if (expanded) stringResource(Res.string.collapse_selection) else stringResource(Res.string.expand_selection))
+                        val chevronAngle by animateFloatAsState(if (expanded) 180f else 0f, aqSpatial(), label = "chevron")
+                        QIcon("down", if (expanded) stringResource(Res.string.collapse_selection) else stringResource(Res.string.expand_selection), modifier = Modifier.rotate(chevronAngle))
                     }
                 }
             }
-            if (expanded) bridge.selection.forEach { Text(it.name, Modifier.padding(top = 12.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp) }
+            AnimatedVisibility(visible = expanded, enter = aqExpandFade(), exit = aqShrinkFade()) {
+                Column {
+                    bridge.selection.forEach { Text(it.name, Modifier.padding(top = 12.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp) }
+                }
+            }
             if (!shareMode) {
                 Spacer(Modifier.height(20.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
-                    if (bridge.selection.isEmpty()) {
-                        Button(onClick = { bridge.command("selectPhotos") }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) { QIcon("photo", null, 18, MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(2.dp)); Text(stringResource(Res.string.select_photos)) }
-                        Button(onClick = { bridge.command("selectFiles") }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) { QIcon("file", null, 18, MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(2.dp)); Text(stringResource(Res.string.select_files)) }
-                    } else TextButton(onClick = { bridge.clearSelection() }) { QIcon("delete", null, 20, MaterialTheme.colorScheme.primary); Spacer(Modifier.width(8.dp)); Text(stringResource(Res.string.remove_files), fontSize = 16.sp) }
+                Crossfade(targetState = bridge.selection.isEmpty(), modifier = Modifier.fillMaxWidth(), animationSpec = aqEffects(), label = "actions") { noSelection ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
+                        if (noSelection) {
+                            Button(onClick = { bridge.command("selectPhotos") }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) { QIcon("photo", null, 18, MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(2.dp)); Text(stringResource(Res.string.select_photos)) }
+                            Button(onClick = { bridge.command("selectFiles") }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) { QIcon("file", null, 18, MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(2.dp)); Text(stringResource(Res.string.select_files)) }
+                        } else TextButton(onClick = { bridge.clearSelection() }) { QIcon("delete", null, 20, MaterialTheme.colorScheme.primary); Spacer(Modifier.width(8.dp)); Text(stringResource(Res.string.remove_files), fontSize = 16.sp) }
+                    }
                 }
             }
         }
     }
     Spacer(Modifier.height(24.dp))
     SectionLabel(stringResource(Res.string.send_to_nearby))
-    Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().animateContentSize(aqSpatial())) {
         Column(Modifier.padding(16.dp)) {
             val peers = bridge.sendPeers
             val outgoing = bridge.transfers.lastOrNull { it.direction == "outgoing" }
             val busy = bridge.transfers.any { it.direction == "outgoing" && !it.terminal }
-            if (peers.isEmpty()) {
-                Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                    CircularProgressIndicator(Modifier.size(36.dp), color = MaterialTheme.colorScheme.primary, strokeWidth = 3.dp, trackColor = Color.Transparent, strokeCap = StrokeCap.Round)
-                    Text(stringResource(Res.string.searching_devices), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp, textAlign = TextAlign.Center)
-                    Text(stringResource(Res.string.open_quick_share), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, textAlign = TextAlign.Center)
-                }
-            } else peers.chunked(3).forEach { row ->
-                Row(Modifier.fillMaxWidth()) {
-                    row.forEach { peer ->
-                        val transfer = bridge.transferForPeer(peer.id)
-                        val available = bridge.devices.any { it.id == peer.id }
-                        Column(Modifier.weight(1f).clip(RoundedCornerShape(24.dp))
-                            .clickable(enabled = available && !busy && bridge.selection.isNotEmpty(), onClickLabel = if (transfer == null) stringResource(Res.string.send) else stringResource(Res.string.send_again)) { bridge.send(peer) }
-                            .padding(vertical = 16.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(Modifier.size(60.dp), contentAlignment = Alignment.Center) {
-                                if (transfer?.terminal != true) {
-                                    Box(Modifier.size(if (transfer == null) 60.dp else 44.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
-                                        QIcon(when (peer.type) { 3 -> "laptop"; 2 -> "tablet"; else -> "phone" }, null, if (transfer == null) 32 else 24, MaterialTheme.colorScheme.onPrimaryContainer)
+            val shownPeerIds = remember { mutableSetOf<String>() }
+            val peersSwap = aqFadeSwap()
+            AnimatedContent(targetState = peers.isEmpty(), transitionSpec = { peersSwap }, label = "peers") { noPeers ->
+                if (noPeers) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                        CircularProgressIndicator(Modifier.size(36.dp), color = MaterialTheme.colorScheme.primary, strokeWidth = 3.dp, trackColor = Color.Transparent, strokeCap = StrokeCap.Round)
+                        Text(stringResource(Res.string.searching_devices), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp, textAlign = TextAlign.Center)
+                        Text(stringResource(Res.string.open_quick_share), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, textAlign = TextAlign.Center)
+                    }
+                } else Column {
+                    peers.chunked(3).forEach { row ->
+                        Row(Modifier.fillMaxWidth()) {
+                            row.forEach { peer ->
+                                key(peer.id) {
+                                    var entered by remember { mutableStateOf(peer.id in shownPeerIds) }
+                                    LaunchedEffect(Unit) { shownPeerIds += peer.id; entered = true }
+                                    val transfer = bridge.transferForPeer(peer.id)
+                                    val available = bridge.devices.any { it.id == peer.id }
+                                    AnimatedVisibility(visible = entered, modifier = Modifier.weight(1f), enter = aqFadeScaleIn(), exit = ExitTransition.None) {
+                                        Column(Modifier.clip(RoundedCornerShape(24.dp))
+                                            .clickable(enabled = available && !busy && bridge.selection.isNotEmpty(), onClickLabel = if (transfer == null) stringResource(Res.string.send) else stringResource(Res.string.send_again)) { bridge.send(peer) }
+                                            .padding(vertical = 16.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Box(Modifier.size(60.dp), contentAlignment = Alignment.Center) {
+                                                if (transfer?.terminal != true) {
+                                                    val avatarSize by animateDpAsState(if (transfer == null) 60.dp else 44.dp, aqSpatial(), label = "avatar")
+                                                    val avatarIconSize by animateFloatAsState(if (transfer == null) 32f else 24f, aqSpatial(), label = "avatarIcon")
+                                                    Box(Modifier.size(avatarSize).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                                                        QIcon(when (peer.type) { 3 -> "laptop"; 2 -> "tablet"; else -> "phone" }, null, avatarIconSize.toInt(), MaterialTheme.colorScheme.onPrimaryContainer)
+                                                    }
+                                                }
+                                                if (transfer != null) TransferIndicator(transfer, size = 60, strokeWidth = 4)
+                                            }
+                                            Text(peer.name.ifBlank { stringResource(Res.string.nearby_device) }, Modifier.padding(top = 12.dp), fontSize = 16.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Crossfade(targetState = transfer?.let { transferStatus(it) }, animationSpec = aqEffects()) { status ->
+                                                Text(status ?: when (peer.type) { 3 -> stringResource(Res.string.computer); 2 -> stringResource(Res.string.tablet); else -> stringResource(Res.string.phone) },
+                                                    fontSize = 14.sp, color = if (transfer?.state == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                                            }
+                                        }
                                     }
                                 }
-                                if (transfer != null) TransferIndicator(transfer, size = 60, strokeWidth = 4)
                             }
-                            Text(peer.name.ifBlank { stringResource(Res.string.nearby_device) }, Modifier.padding(top = 12.dp), fontSize = 16.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(transfer?.let { transferStatus(it) } ?: when (peer.type) { 3 -> stringResource(Res.string.computer); 2 -> stringResource(Res.string.tablet); else -> stringResource(Res.string.phone) },
-                                fontSize = 14.sp, color = if (transfer?.state == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
-                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
             // Keep consent and cancellation reachable even after the peer leaves discovery.
-            if (outgoing != null) OutgoingActions(outgoing, bridge)
+            var lastOutgoing by remember { mutableStateOf<Transfer?>(null) }
+            if (outgoing != null) lastOutgoing = outgoing
+            AnimatedVisibility(visible = outgoing != null, enter = aqExpandFade(), exit = aqShrinkFade()) {
+                lastOutgoing?.let { OutgoingActions(it, bridge) }
+            }
         }
     }
 }
@@ -442,28 +562,38 @@ private fun transferStatus(transfer: Transfer): String = when (transfer.state) {
 @Composable
 private fun TransferIndicator(transfer: Transfer, size: Int, strokeWidth: Int) {
     val status = transferStatus(transfer)
-    val modifier = Modifier.size(size.dp).semantics {
-        stateDescription = status
+    val kind = when {
+        transfer.terminal -> "terminal"
+        (transfer.state == "sending" || transfer.state == "receiving") && transfer.progress > 0f -> "determinate"
+        else -> "indeterminate"
     }
-    if (transfer.terminal) {
-        val contentColor = when (transfer.state) {
-            "failed" -> MaterialTheme.colorScheme.onError
-            "cancelled" -> MaterialTheme.colorScheme.surface
-            else -> MaterialTheme.colorScheme.onPrimary
-        }
-        Box(modifier.background(if (transfer.state == "failed") MaterialTheme.colorScheme.error else if (transfer.state == "cancelled") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
-            when (transfer.state) {
-                "failed" -> Text("!", color = contentColor, fontSize = (if (size > 24) 30 else 18).sp, fontWeight = FontWeight.Bold)
-                else -> QIcon(if (transfer.state == "finished") "check" else "close", null, if (size > 24) 24 else 16, contentColor)
+    val badge = aqBadgeTransform()
+    val swap = aqFadeSwapFlat()
+    val progress by animateFloatAsState(transfer.progress, ProgressIndicatorDefaults.ProgressAnimationSpec)
+    Box(Modifier.size(size.dp).semantics { stateDescription = status }, contentAlignment = Alignment.Center) {
+        AnimatedContent(targetState = kind, transitionSpec = { if (targetState == "terminal") badge else swap }, label = "indicator") { k ->
+            when (k) {
+                "terminal" -> {
+                    val contentColor = when (transfer.state) {
+                        "failed" -> MaterialTheme.colorScheme.onError
+                        "cancelled" -> MaterialTheme.colorScheme.surface
+                        else -> MaterialTheme.colorScheme.onPrimary
+                    }
+                    Box(Modifier.fillMaxSize().background(if (transfer.state == "failed") MaterialTheme.colorScheme.error else if (transfer.state == "cancelled") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
+                        when (transfer.state) {
+                            "failed" -> Text("!", color = contentColor, fontSize = (if (size > 24) 30 else 18).sp, fontWeight = FontWeight.Bold)
+                            else -> QIcon(if (transfer.state == "finished") "check" else "close", null, if (size > 24) 24 else 16, contentColor)
+                        }
+                    }
+                }
+                "determinate" -> CircularProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.primary, strokeWidth = strokeWidth.dp,
+                    trackColor = if (size > 24) MaterialTheme.colorScheme.outlineVariant else Color.Transparent, strokeCap = StrokeCap.Round, gapSize = 0.dp)
+                else ->
+                    // shortcut: use Material's indeterminate motion until the original timing is measured.
+                    CircularProgressIndicator(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.primary, strokeWidth = strokeWidth.dp,
+                        trackColor = if (size > 24) MaterialTheme.colorScheme.outlineVariant else Color.Transparent, strokeCap = StrokeCap.Round, gapSize = 0.dp)
             }
         }
-    } else if ((transfer.state == "sending" || transfer.state == "receiving") && transfer.progress > 0f) {
-        CircularProgressIndicator(progress = { transfer.progress }, modifier = modifier, color = MaterialTheme.colorScheme.primary, strokeWidth = strokeWidth.dp,
-            trackColor = if (size > 24) MaterialTheme.colorScheme.outlineVariant else Color.Transparent, strokeCap = StrokeCap.Round, gapSize = 0.dp)
-    } else {
-        // shortcut: use Material's indeterminate motion until the original timing is measured.
-        CircularProgressIndicator(modifier = modifier, color = MaterialTheme.colorScheme.primary, strokeWidth = strokeWidth.dp,
-            trackColor = if (size > 24) MaterialTheme.colorScheme.outlineVariant else Color.Transparent, strokeCap = StrokeCap.Round, gapSize = 0.dp)
     }
 }
 
@@ -515,7 +645,7 @@ private fun LogsContent(bridge: AppBridge) {
                             }
                             Text(countText, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (bridge.logsLoading) {
+                        AnimatedVisibility(visible = bridge.logsLoading, enter = aqFadeScaleIn(), exit = aqFadeScaleOut()) {
                             CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp, strokeCap = StrokeCap.Round)
                         }
                         TextButton(
@@ -576,14 +706,15 @@ private fun LogsContent(bridge: AppBridge) {
                 }
             }
         }
-        if (bridge.logsError.isNotEmpty()) {
-            item(key = "error") {
+        item(key = "error") {
+            AnimatedVisibility(visible = bridge.logsError.isNotEmpty(), enter = fadeIn(aqEffects()), exit = fadeOut(aqEffects())) {
                 Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(Res.string.logs_unavailable), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error, fontSize = 14.sp)
                 }
             }
-        } else if (reversed.isEmpty() && !bridge.logsLoading) {
-            item(key = "empty") {
+        }
+        item(key = "empty") {
+            AnimatedVisibility(visible = bridge.logsError.isEmpty() && reversed.isEmpty() && !bridge.logsLoading, enter = fadeIn(aqEffects()), exit = fadeOut(aqEffects())) {
                 Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(32.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         QIcon("logs_outline", null, 36, MaterialTheme.colorScheme.primary)
@@ -595,7 +726,8 @@ private fun LogsContent(bridge: AppBridge) {
                     }
                 }
             }
-        } else {
+        }
+        if (bridge.logsError.isEmpty()) {
             itemsIndexed(reversed, key = { index, entry -> "${entry.time}-$index-${entry.category.hashCode()}-${entry.message.hashCode()}" }) { _, entry ->
                 LogEntryCard(entry)
             }
@@ -701,16 +833,19 @@ private fun Licenses() {
                         Text(notice.name, fontSize = 18.sp, fontWeight = FontWeight.Medium)
                         Text(notice.license, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    QIcon(if (expanded == index) "up" else "down", if (expanded == index) stringResource(Res.string.close) else stringResource(Res.string.expand), 24)
+                    val chevronAngle by animateFloatAsState(if (expanded == index) 180f else 0f, aqSpatial(), label = "chevron")
+                    QIcon("down", if (expanded == index) stringResource(Res.string.close) else stringResource(Res.string.expand), 24, modifier = Modifier.rotate(chevronAngle))
                 }
-                if (expanded == index) Text(notice.text, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 20.dp), fontSize = 13.sp)
+                AnimatedVisibility(visible = expanded == index, enter = aqExpandFade(), exit = aqShrinkFade()) {
+                    Text(notice.text, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 20.dp), fontSize = 13.sp)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun QIcon(kind: String, label: String?, size: Int = 24, color: Color = MaterialTheme.colorScheme.onSurface) {
+internal fun QIcon(kind: String, label: String?, size: Int = 24, color: Color = MaterialTheme.colorScheme.onSurface, modifier: Modifier = Modifier) {
     val resource = when (kind) {
         "share" -> Res.drawable.quick_share
         "back" -> Res.drawable.qs_arrow_back
@@ -738,7 +873,7 @@ private fun QIcon(kind: String, label: String?, size: Int = 24, color: Color = M
         "close" -> Res.drawable.qs_close
         else -> error("Unknown icon: $kind")
     }
-    Icon(painterResource(resource), label, Modifier.size(size.dp), tint = color)
+    Icon(painterResource(resource), label, modifier.size(size.dp), tint = color)
 }
 
 @Composable

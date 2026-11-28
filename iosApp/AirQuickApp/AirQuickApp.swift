@@ -47,7 +47,12 @@ struct ComposeScreen: UIViewControllerRepresentable {
             center.addObserver(self, selector: #selector(willResignActive), name: UIApplication.willResignActiveNotification, object: nil)
             center.addObserver(self, selector: #selector(didBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
             center.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+            center.addObserver(self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
             bridge.onCommand = { [weak self] json in self?.handle(json) }
+            if !UserDefaults.standard.bool(forKey: "AirQuickApp.onboardingSeen") {
+                bridge.update(json: #"{"type":"onboarding","show":true}"#)
+            }
+            sendAccessibility()
             AirQuickTransport.shared.onEvent = { [weak self] json in
                 DispatchQueue.main.async {
                     self?.wakeLock.update(json)
@@ -66,6 +71,13 @@ struct ComposeScreen: UIViewControllerRepresentable {
         @objc private func willResignActive() { wakeLock.isActive = false; updateIdleTimer() }
         @objc private func didBecomeActive() { wakeLock.isActive = true; updateIdleTimer() }
         @objc private func didEnterBackground() { wakeLock.background(); updateIdleTimer() }
+        @objc private func reduceMotionChanged() { sendAccessibility() }
+
+        private func sendAccessibility() {
+            bridge.update(json: UIAccessibility.isReduceMotionEnabled
+                ? #"{"type":"accessibility","reduceMotion":true}"#
+                : #"{"type":"accessibility","reduceMotion":false}"#)
+        }
 
         private func updateIdleTimer() {
             if wakeLock.shouldKeepAwake {
@@ -98,6 +110,8 @@ struct ComposeScreen: UIViewControllerRepresentable {
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let type = object["action"] as? String else { return }
             switch type {
+            case "onboardingSeen":
+                UserDefaults.standard.set(true, forKey: "AirQuickApp.onboardingSeen")
             case "selectFiles":
                 guard canSelect() else { return }
                 selectionPending = true

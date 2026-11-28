@@ -16,9 +16,139 @@ This is not an official Google app. Google account integration and QR code shari
 | Languages | English (default), Japanese, Simplified Chinese — follows the iOS language; no in-app switch |
 | Appearance | Light/dark follows iOS |
 
-## How it connects
+## How it works
 
-The app finds nearby devices over BLE. Transfers use the same LAN when available; otherwise they use the Android device's transfer Wi-Fi network. Joining that Wi-Fi network is a separate iOS prompt from checking the confirmation code and accepting the transfer.
+AirQuickApp finds the other device over Bluetooth and moves the data over Wi-Fi. Bluetooth Low Energy (BLE, the low-power form of Bluetooth that devices use to announce themselves to anything nearby) needs no shared network, so the app uses it to discover devices and, when nothing better is available, to start the connection. Wi-Fi is the faster link, so the file data goes over one of two Wi-Fi paths:
+
+- the same LAN, meaning the Wi-Fi network both devices are already connected to;
+- the Android transfer Wi-Fi, a temporary Wi-Fi network that the Android device creates for the transfer when the two devices cannot reach each other over a shared network.
+
+The app prefers the same LAN and uses the Android transfer Wi-Fi only when the LAN connection is not possible. Wi-Fi Aware is not used.
+
+### The parts
+
+```mermaid
+flowchart TB
+    subgraph APP["AirQuickApp"]
+        UI["Screen<br/>Compose UI in Kotlin (shared/)"]
+        BRIDGE["AppBridge<br/>JSON messages: commands down, events up"]
+        HOST["Swift host (iosApp/)<br/>file and photo pickers, saving to Photos, sounds, background task"]
+        TRANSPORT["AirQuickTransport"]
+        CORE["AirQuickCore<br/>shared Quick Share transport"]
+        SDK["Google Nearby Connections SDK"]
+        UI <--> BRIDGE
+        BRIDGE <--> HOST
+        HOST --> TRANSPORT
+        TRANSPORT --> CORE
+        CORE --> SDK
+    end
+    subgraph EXT["Share extension"]
+        EXTUI["Opened from the share sheet of another app<br/>send screen only, same Compose UI and AppBridge"]
+        EXTTR["The same AirQuickTransport, AirQuickCore and SDK code<br/>no entitlement for joining a Wi-Fi network"]
+        EXTUI <--> EXTTR
+    end
+    ANDROID["Quick Share on the Android device"]
+    SDK <-->|"Bluetooth LE"| ANDROID
+    SDK <-->|"Same LAN"| ANDROID
+    SDK <-->|"Android transfer Wi-Fi"| ANDROID
+    EXTTR <-->|"Bluetooth LE and same LAN only"| ANDROID
+```
+
+The screen is written in Kotlin with Compose Multiplatform (`shared/`). It does not call iOS itself: it exchanges JSON messages with the Swift side through `AppBridge`. Commands such as "start discovery" or "send these files to this device" go to Swift, and events such as "devices found" or "transfer progress" come back.
+
+The Swift host (`iosApp/`) does what needs iOS APIs: the file and photo pickers, saving to the photo library, sounds, and asking iOS for background time. Its `AirQuickTransport` turns the transfer commands into calls to [AirQuickCore](https://github.com/yyyywaiwai/AirQuickCore), the transport core shared with the AirQuick tweak. AirQuickCore drives Google's Nearby Connections SDK, and the SDK operates the three links: BLE, Wi-Fi LAN and Wi-Fi hotspot (the Android transfer Wi-Fi).
+
+The share extension is a second entry point into the same code. It is a separate app extension target (`iosApp/project.yml`) that iOS starts from the share sheet of another app. It shows only the send screen and is built from the same `AirQuickTransport`, AirQuickCore and SDK sources. It is signed without `com.apple.developer.networking.HotspotConfiguration`, the entitlement iOS requires before an app may join a Wi-Fi network, so the Android transfer Wi-Fi path is not available there.
+
+### One transfer, step by step
+
+The diagram shows the app sending to an Android device. Receiving is the same exchange with the roles swapped: the Android device starts the connection and announces the files, and you accept in the app. In both directions it is the Android device that creates the transfer Wi-Fi and the iPhone or iPad that joins it.
+
+```mermaid
+sequenceDiagram
+    participant I as iPhone or iPad (AirQuickApp, sender)
+    participant A as Android device (Quick Share, receiver)
+    Note over I,A: Find
+    A-->>I: BLE advertisement: "I am nearby and can receive"
+    A-->>I: Bonjour (mDNS) answer with the LAN address, when both are on the same LAN
+    Note over I,A: Connect
+    I->>A: Connection request, over the LAN if the address is known, otherwise over BLE
+    I->>A: Key exchange (UKEY2)
+    A->>I: Key exchange (UKEY2)
+    Note over I,A: Both devices can now show the same 4-digit confirmation code
+    opt The same LAN cannot be used (app only)
+        A-->>I: Android creates the transfer Wi-Fi and passes its name and password
+        Note over I: iOS asks whether to join<br/>the Wi-Fi network
+        I->>A: The connection moves to the transfer Wi-Fi
+        Note over I,A: No fixed order between this block and the code check below
+    end
+    Note over I,A: Agree
+    I->>A: What will be sent: names and sizes
+    Note over A: The receiver compares<br/>the codes and accepts
+    A->>I: Accepted
+    Note over I,A: Transfer
+    I->>A: File data over Wi-Fi
+    Note over I,A: Both devices show the result
+```
+
+1. The app listens for BLE advertisements. A device is listed only when it was found over BLE. The app also uses Bonjour (mDNS, the way devices on one local network look each other up without a server) to learn the LAN address of the same device.
+2. To connect, the app first waits up to 3 seconds for that LAN address. If the address is known and the LAN connection succeeds, the whole transfer runs over the LAN. Otherwise the app connects over BLE.
+3. The two devices run UKEY2, the key exchange Quick Share uses: each side sends a public key, and both arrive at the same secret without sending the secret itself. Each device then computes the 4-digit confirmation code from the result.
+4. On the BLE route, the app asks the Android device for a transfer Wi-Fi. The Android device creates it and passes its name and password over the existing connection, the app asks iOS to join it, and the connection moves to that network. Quick Share calls this move to a faster link a bandwidth upgrade. Joining a network through the public API makes iOS show its own "join Wi-Fi network" confirmation. That confirmation may appear during the connection. It is a different step from checking the confirmation code and accepting the transfer, and the two have no fixed order.
+5. The sender announces what it will send. The receiver checks the confirmation code and accepts or declines.
+6. After the receiver accepts, the file data is sent, and both devices show the result.
+
+### Which path is used
+
+The chart shows sending from the iPhone or iPad. When receiving, the Android device starts the connection, and the same two paths are used.
+
+```mermaid
+flowchart TD
+    START(["You pick a device to send to"])
+    BLE{"Was the device found over BLE?"}
+    NOLIST["It is not listed: BLE detection is required"]
+    LAN{"LAN address resolved within 3 seconds and LAN connection succeeds?"}
+    SAMELAN(["Transfer over the same LAN"])
+    WHERE{"Sending from the app or from the share sheet?"}
+    SHARE["Share sheet: the transfer Wi-Fi is not available. Open the app and send from there"]
+    BLECONN["Connect over BLE"]
+    AP["The Android device creates a transfer Wi-Fi network"]
+    PROMPT{"iOS asks to join the network. Confirmed within 30 seconds?"}
+    HOTSPOT(["Transfer over the Android transfer Wi-Fi"])
+    STOP(["The attempt ends"])
+    START --> BLE
+    BLE -->|"No"| NOLIST
+    BLE -->|"Yes"| LAN
+    LAN -->|"Yes"| SAMELAN
+    LAN -->|"No"| WHERE
+    WHERE -->|"Share sheet"| SHARE
+    WHERE -->|"App"| BLECONN
+    BLECONN --> AP
+    AP --> PROMPT
+    PROMPT -->|"Yes"| HOTSPOT
+    PROMPT -->|"No"| STOP
+```
+
+Having the same network name (SSID) is not treated as being on the same LAN. What counts is whether the LAN address is resolved and the LAN connection succeeds. For the same reason, two devices on the same LAN can still end up on the Android transfer Wi-Fi when the LAN address is not resolved in time.
+
+| | Same LAN | Android transfer Wi-Fi |
+|---|---|---|
+| What it needs | Both devices on one network that allows device-to-device traffic and multicast | Wi-Fi turned on on both devices. A shared network is not needed |
+| Extra iOS confirmation | None | The "join Wi-Fi network" confirmation |
+| Where it is available | The app and the share sheet | The app only |
+| What can stop it | Client isolation, as on many guest Wi-Fi networks, or a LAN address that is not resolved in time | The join confirmation is declined, or left unanswered until the attempt ends after 30 seconds |
+
+### Confirmation code
+
+Before anything is transferred, both devices show a 4-digit confirmation code. Each device computes it on its own from the result of the UKEY2 key exchange, so two devices that exchanged keys with each other show the same code. If the other device shows a different code, the request on your screen did not come from that device: decline it. The code tells you which device is on the other end. It says nothing about how the file data is protected on the way.
+
+### In the background
+
+Starting a send and accepting a receive both have to happen while the app is open. After that the transfer continues in the background only for as long as iOS lets the app run. When a transfer starts, the app asks iOS for that time in two ways: a background task (`UIApplication.beginBackgroundTask`), which gives a limited amount of time, and, on iOS 26 or later, a continued-processing task (`BGContinuedProcessingTask`), for which iOS shows a progress display that also lets you stop the transfer. If iOS ends the time before the transfer is done, the app cancels what is still in progress and shows it as failed. New devices and new receive requests are not discovered in the background. [Background transfers](#background-transfers) describes the same behaviour from the user's side.
+
+### Where received files go
+
+When you accept, the app creates a new folder for that transfer under `Documents/Received/` in its own storage, and the files are written there. With the default setting, photos and videos are then added to the photo library, and the copy in the app is removed once the photo library has it. All other files, and any photo or video that could not be saved, stay in the app: the **Downloads** screen lists them, and the Files app shows the same folder.
 
 ## Usage
 
@@ -28,9 +158,13 @@ The app finds nearby devices over BLE. Transfers use the same LAN when available
 4. If iOS asks to join the Android device's transfer network, allow it as needed. This OS prompt is separate from accepting the received files.
 5. On the receiver, compare the confirmation codes shown on both devices and tap **Accept**. Received files open from Photos, the app's **Downloads**, or the Files app, depending on the destination.
 
+On first launch the app shows a one-page introduction: how it works, how to connect, and the share-sheet limitation. The "?" button in the top bar shows how the app works and what it requires.
+
 ### Sending from other apps
 
 The share extension appears in the iOS share sheet for files, images and videos (up to 1,024 items), so you can send from other apps without opening AirQuickApp first.
+
+The share extension cannot use the Android transfer Wi-Fi, so sending from the share sheet works only when both devices can communicate over the same LAN. When they cannot, for example without a shared network or on a network with client isolation, open AirQuickApp and send from there. [Which path is used](#which-path-is-used) explains why.
 
 ### Photos and videos
 
@@ -47,6 +181,7 @@ Start sending or accept a receive request while the app is open, and the transfe
 ## Limitations
 
 - The LAN path needs device-to-device traffic and multicast to be allowed on the network.
+- Sending from the share sheet works only when both devices can communicate over the same LAN, because the share extension cannot use the Android transfer Wi-Fi. Outside a shared LAN, open the app and send from there.
 - Discovery and transfer can fail depending on the Android device's Quick Share implementation and settings.
 - No always-on background reception and no resume after the app is force-quit.
 - iOS 16 devices and large or long transfers have not been verified on real hardware. Earlier builds were verified on an iPad Air M2 with a Xiaomi 14 (Android 16).

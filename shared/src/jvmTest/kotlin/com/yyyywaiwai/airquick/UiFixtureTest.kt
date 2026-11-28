@@ -170,7 +170,7 @@ class UiFixtureTest {
                 tap("設定")
                 assertTrue(nodes().any { "写真・動画の保存先" in it.labels() })
                 assertTrue(nodes().any { it.labels().any { label -> label.contains("写真へのアクセス許可は不要") } })
-                assertTrue(nodes().any { it.labels().any { label -> label.contains("0.1.3（build 7）") } })
+                assertTrue(nodes().any { it.labels().any { label -> label.contains("0.1.3（ビルド 7）") } })
                 File(output, "${if (dark) "dark" else "light"}-${width}dp-settings.png").writeBytes(scene.render(frame).encodeToData()!!.bytes)
                 tap("アプリ内")
                 assertTrue(commands.any { it.contains("setMediaSaveDestination") && it.contains("app") })
@@ -393,6 +393,7 @@ class UiFixtureTest {
 
                     bridge.update("""{"type":"selection","files":[{"name":"SharedReport.pdf","url":"file:///SharedReport.pdf","size":1024}]}""")
                     bridge.update("""{"type":"devices","devices":[{"id":"peer-1","name":"Pixel 9","type":1}]}""")
+                    render()
                     render()
                     assertTrue(nodes().any { selectedLabel in it.labels() })
                     assertTrue(nodes().none { it.labels().any { label -> label in setOf("Clear selection", "選択を解除", "取消选择") } })

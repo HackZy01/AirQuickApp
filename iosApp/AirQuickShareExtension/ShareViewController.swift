@@ -36,6 +36,13 @@ final class ShareViewController: UIViewController, UIAdaptivePresentationControl
         bridge.onCommand = { [weak self] json in
             self?.handleCommand(json)
         }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(reduceMotionChanged),
+            name: UIAccessibility.reduceMotionStatusDidChangeNotification,
+            object: nil
+        )
+        emitAccessibility()
         AirQuickTransport.shared.onEvent = { [weak self] json in
             DispatchQueue.main.async {
                 self?.handleTransportEvent(json)
@@ -81,7 +88,7 @@ final class ShareViewController: UIViewController, UIAdaptivePresentationControl
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let action = object["action"] as? String else { return }
         switch action {
-        case "selectFiles", "selectPhotos", "openURL", "shareFile", "loadLogs", "clearLogs", "exportLogs":
+        case "selectFiles", "selectPhotos", "openURL", "shareFile", "loadLogs", "clearLogs", "exportLogs", "onboardingSeen":
             return
         default:
             AirQuickTransport.shared.command(json: json)
@@ -154,6 +161,12 @@ final class ShareViewController: UIViewController, UIAdaptivePresentationControl
                 }
             }
         }
+    }
+
+    @objc private func reduceMotionChanged() { emitAccessibility() }
+
+    private func emitAccessibility() {
+        emitBridgeEvent(["type": "accessibility", "reduceMotion": UIAccessibility.isReduceMotionEnabled])
     }
 
     private func emitBridgeEvent(_ event: [String: Any]) {

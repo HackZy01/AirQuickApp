@@ -16,9 +16,139 @@ AirQuickApp は、未脱獄の iPhone / iPad 向け Quick Share 互換アプリ�
 | 表示言語 | 英語（既定）、日本語、簡体字中国語。iOS の言語設定に従い、アプリ独自の切り替えはありません |
 | 外観 | iOS のライト／ダークモードに追従 |
 
-## 通信のしかた
+## 仕組み
 
-近くの端末を BLE で探します。転送は同じ LAN で通信できる場合はその LAN を使い、使えない場合は Android 側の転送用 Wi-Fi ネットワークを使います。Wi-Fi への参加確認と、受信時の確認コードの照合・承認は別の操作です。
+AirQuickApp は相手の端末を Bluetooth で見つけ、データを Wi-Fi で送ります。BLE（Bluetooth Low Energy。近くの機器に自分の存在を知らせるための省電力の Bluetooth）は共通のネットワークがなくても使えるため、端末の探索と、ほかに手段がないときの接続の開始に使います。Wi-Fi のほうが速いので、ファイルのデータは次の 2 つの Wi-Fi 経路のどちらかで送ります。
+
+- 同じ LAN は、両方の端末がすでに接続している Wi-Fi ネットワークです。
+- Android の転送用 Wi-Fi は、共通のネットワークで通信できないときに Android 端末が転送のために作る、一時的な Wi-Fi ネットワークです。
+
+アプリは同じ LAN を優先し、LAN で接続できない場合だけ Android の転送用 Wi-Fi を使います。Wi-Fi Aware は使いません。
+
+### アプリの構成
+
+```mermaid
+flowchart TB
+    subgraph APP["AirQuickApp"]
+        UI["画面<br/>Kotlin の Compose UI（shared/）"]
+        BRIDGE["AppBridge<br/>JSON メッセージで操作とイベントをやり取りする"]
+        HOST["Swift ホスト（iosApp/）<br/>ファイルと写真の選択、「写真」への保存、効果音、バックグラウンドタスク"]
+        TRANSPORT["AirQuickTransport"]
+        CORE["AirQuickCore<br/>共通の Quick Share 通信コア"]
+        SDK["Google Nearby Connections SDK"]
+        UI <--> BRIDGE
+        BRIDGE <--> HOST
+        HOST --> TRANSPORT
+        TRANSPORT --> CORE
+        CORE --> SDK
+    end
+    subgraph EXT["共有拡張"]
+        EXTUI["ほかのアプリの共有シートから開く<br/>送信画面のみ。Compose UI と AppBridge は同じ"]
+        EXTTR["AirQuickTransport、AirQuickCore、SDK も同じコード<br/>Wi-Fi ネットワークに参加するための entitlement はない"]
+        EXTUI <--> EXTTR
+    end
+    ANDROID["Android 端末の Quick Share"]
+    SDK <-->|"Bluetooth LE"| ANDROID
+    SDK <-->|"同じ LAN"| ANDROID
+    SDK <-->|"Android の転送用 Wi-Fi"| ANDROID
+    EXTTR <-->|"Bluetooth LE と同じ LAN のみ"| ANDROID
+```
+
+画面は Kotlin の Compose Multiplatform で書いています（`shared/`）。画面から iOS を直接呼び出すことはなく、`AppBridge` を通じて Swift 側と JSON メッセージをやり取りします。「探索を始める」「このファイルをこの端末へ送る」といった操作を Swift 側へ送り、「端末が見つかった」「転送の進み具合」といったイベントを受け取ります。
+
+Swift ホスト（`iosApp/`）は iOS の API が必要な処理を受け持ちます。ファイルと写真の選択、写真ライブラリへの保存、効果音、バックグラウンド実行時間の要求です。その中の `AirQuickTransport` が転送の操作を [AirQuickCore](https://github.com/yyyywaiwai/AirQuickCore) の呼び出しに変えます。AirQuickCore は脱獄 tweak の AirQuick と共通の通信コアで、Google の Nearby Connections SDK を動かします。この SDK が扱う通信は、BLE、Wi-Fi LAN、Wi-Fi ホットスポット（Android の転送用 Wi-Fi）の 3 つです。
+
+共有拡張はアプリ本体と同じコードを使うもう 1 つの起動方法です。アプリとは別の app extension の target（`iosApp/project.yml`）で、ほかのアプリの共有シートから iOS が起動します。表示するのは送信画面だけです。`AirQuickTransport`、AirQuickCore、SDK は同じソースからビルドします。ただし、アプリが Wi-Fi ネットワークに参加するために iOS が求める entitlement の `com.apple.developer.networking.HotspotConfiguration` を付けずに署名しています。そのため、共有拡張では Android の転送用 Wi-Fi の経路を使えません。
+
+### 1 回の転送の流れ
+
+図はアプリから Android 端末へ送信する場合です。受信では役割が入れ替わり、Android 端末が接続を始めて送るファイルを知らせ、利用者がアプリで承認します。どちらの向きでも、転送用 Wi-Fi を作るのは Android 端末で、参加するのは iPhone / iPad です。
+
+```mermaid
+sequenceDiagram
+    participant I as iPhone / iPad（AirQuickApp、送信側）
+    participant A as Android 端末（Quick Share、受信側）
+    Note over I,A: 探す
+    A-->>I: BLE の広告「近くにいて受信できます」
+    A-->>I: Bonjour（mDNS）の応答で LAN のアドレスを伝える（同じ LAN にいる場合）
+    Note over I,A: つなぐ
+    I->>A: 接続要求（アドレスが分かれば LAN、分からなければ BLE）
+    I->>A: 鍵交換（UKEY2）
+    A->>I: 鍵交換（UKEY2）
+    Note over I,A: 両方の端末が同じ 4 桁の確認コードを表示できるようになる
+    opt 同じ LAN を使えない場合（アプリのみ）
+        A-->>I: Android が転送用 Wi-Fi を作り、名前とパスワードを渡す
+        Note over I: iOS が Wi-Fi ネットワークへの<br/>参加を確認する
+        I->>A: 接続を転送用 Wi-Fi へ切り替える
+        Note over I,A: この部分と、下の確認コードの照合との順序は決まっていない
+    end
+    Note over I,A: 合意する
+    I->>A: 送る内容（名前とサイズ）
+    Note over A: 受信側が確認コードを<br/>照合して承認する
+    A->>I: 承認
+    Note over I,A: 転送する
+    I->>A: Wi-Fi でファイルのデータを送る
+    Note over I,A: 両方の端末に結果が表示される
+```
+
+1. アプリは BLE の広告を受信して端末を探します。一覧に表示するのは BLE で見つかった端末だけです。あわせて Bonjour（mDNS。同じローカルネットワークの機器がサーバーなしで互いを探す方法）を使い、同じ端末の LAN 上のアドレスを調べます。
+2. 接続するとき、アプリはまず LAN のアドレスが分かるまで最大 3 秒待ちます。アドレスが分かり、LAN での接続に成功すれば、転送は最後まで LAN を使います。そうでなければ BLE で接続します。
+3. 両方の端末が UKEY2 を実行します。UKEY2 は Quick Share が使う鍵交換で、互いに公開鍵を送り、秘密の値そのものは送らずに同じ秘密の値を得ます。各端末はその結果から 4 桁の確認コードを計算します。
+4. BLE で接続した場合、アプリは Android 端末に転送用 Wi-Fi を要求します。Android 端末は転送用 Wi-Fi を作り、その名前とパスワードを接続中の経路で渡します。アプリが iOS に参加を依頼すると、接続はそのネットワークへ移ります。この速い経路への移行を、Quick Share では帯域の切り替え（bandwidth upgrade）と呼びます。公開 API でネットワークに参加するため、iOS が独自にネットワークへの参加確認を表示します。この確認は接続の途中で表示されることがあり、確認コードの照合や転送の承認とは別の操作です。どちらが先になるかは決まっていません。
+5. 送信側が送る内容を知らせます。受信側は確認コードを照合し、承認するか拒否します。
+6. 受信側が承認するとファイルのデータが送られ、両方の端末に結果が表示されます。
+
+### 経路の選択
+
+図は iPhone / iPad から送信する場合です。受信では Android 端末が接続を始めますが、使う経路は同じ 2 つです。
+
+```mermaid
+flowchart TD
+    START(["送信先の端末を選ぶ"])
+    BLE{"端末が BLE で見つかっているか"}
+    NOLIST["一覧に表示されない（BLE での検出が必須）"]
+    LAN{"3 秒以内に LAN のアドレスが分かり、LAN での接続に成功したか"}
+    SAMELAN(["同じ LAN で転送"])
+    WHERE{"アプリからの送信か、共有シートからの送信か"}
+    SHARE["共有シートでは転送用 Wi-Fi を使えない。アプリを開いて送信する"]
+    BLECONN["BLE で接続する"]
+    AP["Android 端末が転送用 Wi-Fi ネットワークを作る"]
+    PROMPT{"iOS がネットワークへの参加を確認する。30 秒以内に参加を許可したか"}
+    HOTSPOT(["Android の転送用 Wi-Fi で転送"])
+    STOP(["試行を終了する"])
+    START --> BLE
+    BLE -->|"いいえ"| NOLIST
+    BLE -->|"はい"| LAN
+    LAN -->|"はい"| SAMELAN
+    LAN -->|"いいえ"| WHERE
+    WHERE -->|"共有シート"| SHARE
+    WHERE -->|"アプリ"| BLECONN
+    BLECONN --> AP
+    AP --> PROMPT
+    PROMPT -->|"はい"| HOTSPOT
+    PROMPT -->|"いいえ"| STOP
+```
+
+ネットワーク名（SSID）が同じというだけでは、同じ LAN にいるとは扱いません。LAN のアドレスが分かり、LAN での接続に成功するかどうかで決まります。そのため、同じ LAN につないでいても、期限内に LAN のアドレスが分からなければ Android の転送用 Wi-Fi を使うことがあります。
+
+| | 同じ LAN | Android の転送用 Wi-Fi |
+|---|---|---|
+| 必要なもの | 両方の端末が同じネットワークにつながっていて、そのネットワークが端末間通信とマルチキャストを許可していること | 両方の端末で Wi-Fi がオンになっていること。共通のネットワークは不要です |
+| iOS の追加の確認 | なし | ネットワークへの参加確認 |
+| 使える場所 | アプリと共有シート | アプリのみ |
+| 妨げになるもの | 多くのゲスト用 Wi-Fi にあるクライアント分離、または期限内に LAN のアドレスが分からないこと | 参加確認を拒否すること、または応答しないまま 30 秒たって試行が終了すること |
+
+### 確認コード
+
+転送の前に、両方の端末に 4 桁の確認コードが表示されます。各端末は UKEY2 の鍵交換の結果からそれぞれ確認コードを計算するため、互いに鍵を交換した 2 台には同じコードが表示されます。相手の端末のコードが違う場合、画面に出ている要求はその端末から届いたものではないので、拒否してください。確認コードで分かるのは、どの端末と接続しているかです。ファイルのデータが途中でどう保護されるかは、確認コードからは分かりません。
+
+### バックグラウンドでの動作
+
+送信の開始と受信の承認は、どちらもアプリを開いた状態で操作する必要があります。その後は iOS がアプリの実行を許す間だけ、バックグラウンドで転送を続けます。転送を始めるとき、アプリが iOS に実行時間を求める方法は 2 つです。1 つは background task（`UIApplication.beginBackgroundTask`）で、得られる時間は限られます。もう 1 つは iOS 26 以降で使う continued-processing task（`BGContinuedProcessingTask`）です。こちらは iOS が進捗を表示し、その表示から転送を停止できます。転送が終わる前に iOS が実行時間を打ち切ると、アプリは進行中の転送をキャンセルし、失敗として表示します。バックグラウンドでは新しい端末や新しい受信リクエストを探しません。利用者から見た動作は[バックグラウンド転送](#バックグラウンド転送)にまとめています。
+
+### 受信したファイルの保存先
+
+承認すると、アプリは自分の保存領域の `Documents/Received/` にその転送用の新しいフォルダーを作り、ファイルをそこへ書き込みます。続いて、既定の設定では写真と動画を写真ライブラリへ追加し、追加できたらアプリ内のコピーを削除します。アプリ内に残るのは、それ以外のファイルと、保存できなかった写真・動画です。残ったファイルは「ダウンロード」画面の一覧に表示され、同じフォルダーはファイルアプリにも表示されます。
 
 ## 使い方
 
@@ -28,9 +158,13 @@ AirQuickApp は、未脱獄の iPhone / iPad 向け Quick Share 互換アプリ�
 4. Android が作る転送用ネットワークへの参加確認が表示された場合は、必要に応じて許可します。この OS の確認は、ファイルの受信承認とは別です。
 5. 受信側で両端末の確認コードを照合し、「承認する」を押します。受信後のファイルは、保存先に応じて「写真」、アプリの「ダウンロード」、ファイルアプリから開けます。
 
+初めて起動したときは、仕組み、接続のしかた、共有シートの制限を 1 ページで説明する画面を表示します。上部のバーの「?」ボタンを押すと、アプリの仕組みと動作に必要な条件が表示されます。
+
 ### ほかのアプリから送信
 
 共有拡張が iOS の共有シートに現れ、ファイル・画像・動画（最大 1,024 件）をそのまま送信先へ送れます。先に AirQuickApp を開く必要はありません。
+
+共有拡張は Android の転送用 Wi-Fi を使えないため、共有シートから送信できるのは、両方の端末が同じ LAN で通信できる場合だけです。共通のネットワークがない場合や、クライアント分離のあるネットワークにいる場合など、同じ LAN で通信できないときは、AirQuickApp を開いて送信してください。理由は[経路の選択](#経路の選択)で説明しています。
 
 ### 写真・動画
 
@@ -47,6 +181,7 @@ AirQuickApp は、未脱獄の iPhone / iPad 向け Quick Share 互換アプリ�
 ## 制限
 
 - LAN 経路は、ネットワーク上で端末間通信とマルチキャストが許可されている必要があります。
+- 共有拡張は Android の転送用 Wi-Fi を使えないため、共有シートから送信できるのは、両方の端末が同じ LAN で通信できる場合だけです。同じ LAN で通信できないときは、アプリを開いて送信してください。
 - Android 側の Quick Share の実装・設定によっては発見や転送ができない場合があります。
 - バックグラウンドでの常時受信待機と、アプリの強制終了後の継続・自動再開は対象外です。
 - iOS 16 の実機と、大容量・長時間の転送は実機未検証です。これ以前の build で iPad Air M2 と Xiaomi 14（Android 16）による検証を行っています。
