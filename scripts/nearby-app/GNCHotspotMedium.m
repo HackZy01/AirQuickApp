@@ -2,10 +2,17 @@
 #import "internal/platform/implementation/apple/Mediums/Hotspot/GNCHotspotMedium.h"
 #import "internal/platform/implementation/apple/Mediums/WiFiCommon/GNCIPv4Address.h"
 #import "internal/platform/implementation/apple/Mediums/WiFiCommon/GNCNWFramework.h"
+#import <Network/Network.h>
 #import <NetworkExtension/NetworkExtension.h>
 
 #ifndef AQ_HOTSPOT_TIMEOUT_NSEC
 #define AQ_HOTSPOT_TIMEOUT_NSEC (30LL * NSEC_PER_SEC)
+#endif
+#ifndef AQ_HOTSPOT_CONNECT_GRACE_SEC
+#define AQ_HOTSPOT_CONNECT_GRACE_SEC 12.0
+#endif
+#ifndef AQ_HOTSPOT_CONNECT_RETRY_NSEC
+#define AQ_HOTSPOT_CONNECT_RETRY_NSEC (400LL * NSEC_PER_MSEC)
 #endif
 // Production waits for the real deadline. A host fixture may inject a wait
 // function to test timeout/late callbacks without scheduling-sensitive sleeps.
@@ -26,13 +33,23 @@
 @implementation AQHotspotAttempt
 @end
 
+@interface AQHotspotConnectAttempt : NSObject
+@property(nonatomic, strong) dispatch_semaphore_t wake;
+@property(nonatomic, strong) dispatch_source_t childCancel;
+@property(nonatomic) BOOL cancelled;
+@end
+@implementation AQHotspotConnectAttempt
+@end
+
 static NSLock *AQLock;
 static AQHotspotAttempt *AQPending;
 // A completed join is also exclusive: another medium must not switch Wi-Fi
 // out from under the first transfer. Identity is non-retaining so dealloc can
-// release the lease; both fields are protected by AQLock.
+// release the lease; all fields below are protected by AQLock.
 static void *AQActiveOwner;
 static NSString *AQActiveSSID;
+static NSTimeInterval AQActiveSince;
+static dispatch_semaphore_t AQActiveConnectWake;
 static NSString *const AQOwnedSSIDKey = @"AirQuickApp.transferHotspotSSID";
 static void AQRemoveConfiguration(NSString *ssid) {
   [[NEHotspotConfigurationManager sharedManager] removeConfigurationForSSID:ssid];
@@ -118,6 +135,7 @@ bool AQHotspotHelperAvailable(void) { return true; }
         if (op.succeeded) {
           AQActiveOwner = (__bridge void *)owner;
           AQActiveSSID = op.ssid;
+          AQActiveSince = NSDate.date.timeIntervalSinceReferenceDate;
         }
         op.finished = YES;
         // A pending removal must complete before another operation can start.
@@ -151,20 +169,140 @@ bool AQHotspotHelperAvailable(void) { return true; }
     AQRemoveConfiguration(owned);
     _ownedSSID = nil;
   }
-  if (ownsLease) { AQActiveOwner = NULL; AQActiveSSID = nil; }
+  dispatch_semaphore_t wake = nil;
+  if (ownsLease) {
+    AQActiveOwner = NULL; AQActiveSSID = nil; AQActiveSince = 0;
+    wake = AQActiveConnectWake; AQActiveConnectWake = nil;
+  }
   [AQLock unlock];
+  if (wake) dispatch_semaphore_signal(wake);
 }
 - (void)dealloc {
   AQInit(); [AQLock lock];
   if (AQPending.owner == self && !AQPending.finished) AQPending.abandoned = YES;
   NSString *owned = _ownedSSID; _ownedSSID = nil;
   if (owned) AQRemoveConfiguration(owned);
-  if (AQActiveOwner == (__bridge void *)self) { AQActiveOwner = NULL; AQActiveSSID = nil; }
+  dispatch_semaphore_t wake = nil;
+  if (AQActiveOwner == (__bridge void *)self) {
+    AQActiveOwner = NULL; AQActiveSSID = nil; AQActiveSince = 0;
+    wake = AQActiveConnectWake; AQActiveConnectWake = nil;
+  }
   [AQLock unlock];
+  if (wake) dispatch_semaphore_signal(wake);
 }
 - (NSString *)getCurrentWifiSSID { return nil; }
+static void AQCancelHotspotConnectAttempt(AQHotspotConnectAttempt *attempt) {
+  if (!attempt) return;
+  [AQLock lock];
+  attempt.cancelled = YES;
+  dispatch_source_t child = attempt.childCancel;
+  [AQLock unlock];
+  if (child) dispatch_source_merge_data(child, 1);
+  dispatch_semaphore_signal(attempt.wake);
+}
+- (BOOL)isLeaseActiveForSince:(NSTimeInterval)since cancelled:(AQHotspotConnectAttempt *)attempt {
+  [AQLock lock];
+  BOOL ok = !attempt.cancelled && AQActiveOwner == (__bridge void *)self && AQActiveSince == since;
+  [AQLock unlock];
+  return ok;
+}
+- (GNCNWFrameworkSocket *)tryConnectToHost:(GNCIPv4Address *)host
+                                      port:(NSInteger)port
+                                   attempt:(AQHotspotConnectAttempt *)attempt
+                            hasCancelToken:(BOOL)hasCancelToken
+                                     since:(NSTimeInterval)since
+                                     error:(NSError **)error {
+  if (![self isLeaseActiveForSince:since cancelled:attempt]) return nil;
+  dispatch_source_t childCancel = nil;
+  if (hasCancelToken) {
+    childCancel = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD, 0, 0, _hotspotQueue ?: dispatch_get_main_queue());
+    dispatch_resume(childCancel);
+    [AQLock lock];
+    if (attempt.cancelled) {
+      [AQLock unlock];
+      dispatch_source_cancel(childCancel);
+      return nil;
+    }
+    attempt.childCancel = childCancel;
+    [AQLock unlock];
+  }
+  GNCNWFrameworkSocket *socket = [_nwFramework connectToHost:host port:port cancelSource:childCancel queue:_hotspotQueue error:error];
+  if (childCancel) {
+    [AQLock lock];
+    if (attempt.childCancel == childCancel) attempt.childCancel = nil;
+    [AQLock unlock];
+    dispatch_source_cancel(childCancel);
+  }
+  return socket;
+}
 - (GNCNWFrameworkSocket *)connectToHost:(GNCIPv4Address *)host port:(NSInteger)port
                           cancelSource:(dispatch_source_t)cancelSource error:(NSError **)error {
-  return [_nwFramework connectToHost:host port:port cancelSource:cancelSource queue:_hotspotQueue error:error];
+  [AQLock lock];
+  BOOL owned = (AQActiveOwner == (__bridge void *)self && AQActiveSince > 0);
+  NSTimeInterval since = AQActiveSince;
+  [AQLock unlock];
+  if (!owned) {
+    return [_nwFramework connectToHost:host port:port cancelSource:cancelSource queue:_hotspotQueue error:error];
+  }
+
+  AQHotspotConnectAttempt *attempt = [AQHotspotConnectAttempt new];
+  attempt.wake = dispatch_semaphore_create(0);
+  if (cancelSource) {
+    __weak AQHotspotConnectAttempt *weakAttempt = attempt;
+    dispatch_source_set_event_handler(cancelSource, ^{ AQCancelHotspotConnectAttempt(weakAttempt); });
+    dispatch_source_set_cancel_handler(cancelSource, ^{ AQCancelHotspotConnectAttempt(weakAttempt); });
+    if (dispatch_source_testcancel(cancelSource) != 0) AQCancelHotspotConnectAttempt(attempt);
+  }
+
+  GNCNWFrameworkSocket *socket = [self tryConnectToHost:host port:port attempt:attempt hasCancelToken:(cancelSource != nil) since:since error:error];
+  NSTimeInterval deadline = since + AQ_HOTSPOT_CONNECT_GRACE_SEC;
+  if (!socket && [self isLeaseActiveForSince:since cancelled:attempt] && NSDate.date.timeIntervalSinceReferenceDate < deadline) {
+    [AQLock lock];
+    if (AQActiveOwner == (__bridge void *)self && AQActiveSince == since) AQActiveConnectWake = attempt.wake;
+    [AQLock unlock];
+
+    nw_path_monitor_t monitor = nw_path_monitor_create_with_type(nw_interface_type_wifi);
+    if (monitor) {
+      dispatch_queue_t monitorQueue = dispatch_queue_create("com.airquick.hotspot.path", DISPATCH_QUEUE_SERIAL);
+      __block BOOL sawInitial = NO;
+      __block nw_path_status_t lastStatus = nw_path_status_invalid;
+      __weak AQHotspotConnectAttempt *weakAttempt = attempt;
+      nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) {
+        nw_path_status_t status = nw_path_get_status(path);
+        BOOL becameSatisfied = sawInitial && lastStatus != nw_path_status_satisfied && status == nw_path_status_satisfied;
+        sawInitial = YES;
+        lastStatus = status;
+        if (becameSatisfied) {
+          AQHotspotConnectAttempt *strongAttempt = weakAttempt;
+          if (strongAttempt) dispatch_semaphore_signal(strongAttempt.wake);
+        }
+      });
+      nw_path_monitor_set_queue(monitor, monitorQueue);
+      nw_path_monitor_start(monitor);
+    }
+
+    while (!socket) {
+      NSTimeInterval remaining = deadline - NSDate.date.timeIntervalSinceReferenceDate;
+      if (remaining <= 0 || ![self isLeaseActiveForSince:since cancelled:attempt]) break;
+      int64_t remainingNsec = (int64_t)(remaining * NSEC_PER_SEC);
+      int64_t stepNsec = remainingNsec < AQ_HOTSPOT_CONNECT_RETRY_NSEC ? remainingNsec : AQ_HOTSPOT_CONNECT_RETRY_NSEC;
+      if (stepNsec > 0) dispatch_semaphore_wait(attempt.wake, dispatch_time(DISPATCH_TIME_NOW, stepNsec));
+      if (![self isLeaseActiveForSince:since cancelled:attempt]) break;
+      NSError *retryError = nil;
+      socket = [self tryConnectToHost:host port:port attempt:attempt hasCancelToken:(cancelSource != nil) since:since error:&retryError];
+      if (!socket && retryError && error) *error = retryError;
+    }
+
+    if (monitor) nw_path_monitor_cancel(monitor);
+    [AQLock lock];
+    if (AQActiveConnectWake == attempt.wake) AQActiveConnectWake = nil;
+    [AQLock unlock];
+  }
+
+  if (cancelSource) {
+    dispatch_source_set_event_handler(cancelSource, nil);
+    dispatch_source_set_cancel_handler(cancelSource, nil);
+  }
+  return socket;
 }
 @end

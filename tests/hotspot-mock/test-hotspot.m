@@ -16,6 +16,9 @@ static NSMutableArray<NSString *> *removedSSIDs;
 static NSString *const ownedSSIDKey = @"AirQuickApp.transferHotspotSSID";
 static dispatch_semaphore_t preflightEvent, applyEvent;
 static atomic_bool forceTimeout = false;
+static int connectCalls, connectFailCount;
+static dispatch_semaphore_t connectEntered;
+static void (^onConnectAttempt)(dispatch_source_t cancelSource);
 // Production passes a 30s deadline; this mock waits for either the genuine
 // completion signal or a deterministic test-triggered timeout. A generous
 // watchdog is only a diagnostic for a stuck test, not the timeout under test.
@@ -42,7 +45,17 @@ static void expireAttempt(void) { atomic_store(&forceTimeout, true); }
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 @implementation GNCNWFramework
 - (instancetype)initWithPeerToPeer:(BOOL)p { return [super init]; }
-- (GNCNWFrameworkSocket *)connectToHost:(GNCIPv4Address *)host port:(NSInteger)port cancelSource:(dispatch_source_t)c queue:(dispatch_queue_t)q error:(NSError **)e { return (id)self; }
+- (GNCNWFrameworkSocket *)connectToHost:(GNCIPv4Address *)host port:(NSInteger)port cancelSource:(dispatch_source_t)c queue:(dispatch_queue_t)q error:(NSError **)e {
+  connectCalls++;
+  if (onConnectAttempt) onConnectAttempt(c);
+  if (connectEntered) dispatch_semaphore_signal(connectEntered);
+  if (connectFailCount > 0) {
+    connectFailCount--;
+    if (e) *e = [NSError errorWithDomain:@"mock" code:65 userInfo:nil];
+    return nil;
+  }
+  return (id)self;
+}
 @end
 #pragma clang diagnostic pop
 static void waitEventImpl(dispatch_semaphore_t s, const char *name, int line) {
@@ -96,6 +109,41 @@ int main(void) { @autoreleasepool {
   CHECK([NSUserDefaults.standardUserDefaults objectForKey:ownedSSIDKey]==nil);
   CHECK(([removedSSIDs isEqual:@[@"fixture", @"fixture", @"fixture", @"fixture"]]));
   CHECK([m connectToHost:(GNCIPv4Address *)[NSObject new] port:123 cancelSource:nil error:nil] != nil);
+
+  // Post-join transient connect failures (e.g. association/DHCP settling) retry inside grace window.
+  connectCalls = 0; connectFailCount = 2;
+  done=start(m,&result); waitEvent(preflightEvent); completePre(@[]); waitEvent(applyEvent); completeApply(nil); waitEvent(done); CHECK(result);
+  NSError *connectErr = nil;
+  CHECK([m connectToHost:(GNCIPv4Address *)[NSObject new] port:123 cancelSource:nil error:&connectErr] != nil);
+  CHECK(connectCalls == 3);
+  [m disconnectToWifiNetworkWithSSID:@"fixture"];
+
+  // Active grace retries abort promptly when cancelSource triggers.
+  connectCalls = 0; connectFailCount = 100; connectEntered = dispatch_semaphore_create(0);
+  dispatch_source_t cancelSrc = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD, 0, 0, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0));
+  dispatch_resume(cancelSrc);
+  done=start(m,&result); waitEvent(preflightEvent); completePre(@[]); waitEvent(applyEvent); completeApply(nil); waitEvent(done); CHECK(result);
+  __block GNCNWFrameworkSocket *cancelledSock = (id)[NSObject new];
+  dispatch_semaphore_t connectDone = dispatch_semaphore_create(0);
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+    cancelledSock = [m connectToHost:(GNCIPv4Address *)[NSObject new] port:123 cancelSource:cancelSrc error:nil];
+    dispatch_semaphore_signal(connectDone);
+  });
+  waitEvent(connectEntered);
+  dispatch_source_merge_data(cancelSrc, 1);
+  waitEvent(connectDone);
+  CHECK(cancelledSock == nil && connectCalls < 10);
+  [m disconnectToWifiNetworkWithSSID:@"fixture"];
+  connectEntered = nil; connectFailCount = 0;
+
+  // Persistent failures exhaust the post-join grace window and propagate error.
+  done=start(m,&result); waitEvent(preflightEvent); completePre(@[]); waitEvent(applyEvent); completeApply(nil); waitEvent(done); CHECK(result);
+  connectCalls = 0; connectFailCount = 1000; connectErr = nil;
+  CHECK([m connectToHost:(GNCIPv4Address *)[NSObject new] port:123 cancelSource:nil error:&connectErr] == nil);
+  CHECK(connectCalls >= 2 && connectErr != nil && connectErr.code == 65);
+  [m disconnectToWifiNetworkWithSSID:@"fixture"];
+  connectFailCount = 0;
+
   puts("hotspot mock PASS"); fflush(stdout); exit(0);
  }); dispatch_main();
 } }

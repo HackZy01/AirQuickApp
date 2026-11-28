@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (vendor / 'source-files.sha256').write_text(manifest)
     (vendor / 'source-symlinks.tsv').write_text('')
     legacy = b'legacy stub'
-    script = script.replace('3449745b9feb56d4ff8ea5b4fc27b9a1c70e7856a27067a219517eef3cd69506', digest(manifest.encode()))
+    script = script.replace('da49b3896146dedc7c94a3483eed44b0cb185aadef9a4d03a4702ae2cd84f55b', digest(manifest.encode()))
     script = script.replace('3ead27cda666a395fafcd05f7b070ab3347f092a2a74d7a5e0adc14efc3c34be', digest(b''))
     script = script.replace('440c6a388a8a579f9f6218a42439972aee5cc5fff7c06f77e810f9aa8608d601', digest(legacy))
     prepare = root / 'scripts/prepare-nearby-app.sh'
