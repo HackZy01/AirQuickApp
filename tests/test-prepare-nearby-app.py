@@ -44,11 +44,13 @@ with tempfile.TemporaryDirectory() as tmp:
     (vendor / 'source-files.sha256').write_text(manifest)
     (vendor / 'source-symlinks.tsv').write_text('')
     legacy = b'legacy stub'
-    script = script.replace('da49b3896146dedc7c94a3483eed44b0cb185aadef9a4d03a4702ae2cd84f55b', digest(manifest.encode()))
-    script = script.replace('3ead27cda666a395fafcd05f7b070ab3347f092a2a74d7a5e0adc14efc3c34be', digest(b''))
-    script = script.replace('440c6a388a8a579f9f6218a42439972aee5cc5fff7c06f77e810f9aa8608d601', digest(legacy))
     prepare = root / 'scripts/prepare-nearby-app.sh'
-    prepare.write_text(script)
+    def bake(manifest_text):
+        s = script.replace('da49b3896146dedc7c94a3483eed44b0cb185aadef9a4d03a4702ae2cd84f55b', digest(manifest_text.encode()))
+        s = s.replace('3ead27cda666a395fafcd05f7b070ab3347f092a2a74d7a5e0adc14efc3c34be', digest(b''))
+        s = s.replace('440c6a388a8a579f9f6218a42439972aee5cc5fff7c06f77e810f9aa8608d601', digest(legacy))
+        prepare.write_text(s)
+    bake(manifest)
     (root / 'AirQuickCore/scripts/prepare-nearby-sdk.sh').write_text('''#!/bin/bash
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -84,10 +86,13 @@ for name in {paths!r}:
     output.mkdir(parents=True)
     target = output / 'nearby-sdk-product'
     state = output / 'nearby-app-overlays.sha256'
+    saved_files = output / 'nearby-app-tree.sha256'
+    saved_links = output / 'nearby-app-tree-symlinks.tsv'
     env = dict(os.environ, AQ_NEARBY_SOURCE=str(baseline))
     def run(ok=True):
         r = subprocess.run(['bash', str(prepare), '--offline'], env=env, capture_output=True, text=True)
         assert (r.returncode == 0) == ok, r.stdout + r.stderr
+        return r
     def install_previous(paths):
         shutil.rmtree(target, ignore_errors=True)
         shutil.copytree(baseline, target)
@@ -131,6 +136,8 @@ for name in {paths!r}:
     verify_current()
     saved = state.read_bytes()
     state.write_bytes(saved.splitlines(keepends=True)[0])
+    saved_files.unlink()
+    saved_links.unlink()
     run(False)
     state.write_bytes(saved)
     for name in current + ['other/file']:
@@ -168,4 +175,51 @@ exec /bin/mv "$@"
     del env['AQ_TEST_BLOCK_STATE']
     run()
     assert (target / hotspot).read_text() == 'updated'
+    # A base manifest change marks the prepared tree stale; the saved manifest
+    # distinguishes an unmodified earlier build from a modified one.
+    def regen_base(path, extra):
+        (baseline / path).write_bytes((baseline / path).read_bytes() + extra)
+        new_manifest = ''.join(f'{digest(p.read_bytes())}  ./{p.relative_to(baseline)}\n'
+                               for p in sorted(baseline.rglob('*')) if p.is_file())
+        (vendor / 'source-files.sha256').write_text(new_manifest)
+        bake(new_manifest)
+    # Stale and unmodified: rebuilt, then a no-op verify.
+    regen_base('other/file', b' base-changed')
+    r = run()
+    assert 'changed; rebuilding' in r.stdout
+    assert (target / 'other/file').read_bytes() == (baseline / 'other/file').read_bytes()
+    assert (target / hotspot).read_text() == 'updated'
+    assert len(state.read_text().splitlines()) == 15
+    assert saved_files.exists() and saved_links.exists()
+    assert not list(output.glob('.nearby-app.*'))
+    r = run()
+    assert 'Verified pinned Nearby app source' in r.stdout
+    # Stale but user-modified: still fails without touching tree or state.
+    regen_base('other/file', b' base-changed-2')
+    edit = target / manager
+    before = edit.read_bytes()
+    state_before = state.read_bytes()
+    edit.write_bytes(before + b' user edit')
+    run(False)
+    assert edit.read_bytes() == before + b' user edit'
+    assert state.read_bytes() == state_before
+    assert not (output / '.nearby-app.lock').exists()
+    # Backfill: an up-to-date tree recreates missing saved manifests.
+    edit.write_bytes(before)
+    run()
+    assert (target / hotspot).read_text() == 'updated'
+    saved_files.unlink()
+    saved_links.unlink()
+    r = run()
+    assert 'Verified pinned Nearby app source' in r.stdout
+    assert saved_files.exists() and saved_links.exists()
+    # Stale with no saved manifests: fails, tree and state untouched.
+    saved_files.unlink()
+    saved_links.unlink()
+    regen_base('other/file', b' base-changed-3')
+    old_other = (target / 'other/file').read_bytes()
+    state_before = state.read_bytes()
+    run(False)
+    assert (target / 'other/file').read_bytes() == old_other
+    assert state.read_bytes() == state_before
 print('SDK migration, integrity and rollback: PASS')

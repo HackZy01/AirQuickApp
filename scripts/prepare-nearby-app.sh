@@ -7,6 +7,8 @@ APP="$ROOT/scripts/nearby-app"
 OUTPUT="$ROOT/.build/airquick-app"
 TARGET="$OUTPUT/nearby-sdk-product"
 STATE="$OUTPUT/nearby-app-overlays.sha256"
+SAVED_FILES="$OUTPUT/nearby-app-tree.sha256"
+SAVED_LINKS="$OUTPUT/nearby-app-tree-symlinks.tsv"
 FILES="$CORE/vendor/google-nearby/source-files.sha256"
 LINKS="$CORE/vendor/google-nearby/source-symlinks.tsv"
 HOTSPOT='./internal/platform/implementation/apple/Mediums/Hotspot/GNCHotspotMedium.m'
@@ -41,6 +43,7 @@ TMP="$(mktemp -d "$OUTPUT/.nearby-app.XXXXXX")" || { rmdir "$LOCK"; exit 1; }
 UPDATING=0
 CREATED_NEW=0
 HAD_STATE=0
+STALE=0
 cleanup() {
   if [[ "$UPDATING" == 1 && -d "$TMP/old" ]]; then
     [[ ! -e "$TARGET" && ! -L "$TARGET" ]] || rm -rf -- "$TARGET"
@@ -76,13 +79,13 @@ manifest() {
   ' "$TMP/overlay.paths" "$hashes" "$FILES" > "$dest"
 }
 verify_tree() {
-  local tree="$1" manifest="$2"
+  local tree="$1" manifest="$2" links="${3:-$LINKS}"
   (cd "$tree" && shasum -a 256 -c "$manifest" > "$TMP/checked.log") || { echo "Nearby app source verification failed: $tree" >&2; return 1; }
   (cd "$tree" && find -E . -type f ! -name .DS_Store ! -regex "$XCODE_USER_SCHEME" -print0 | LC_ALL=C sort -z | tr '\0' '\n') > "$TMP/files.actual"
   sed 's/^................................................................  //' "$manifest" | LC_ALL=C sort > "$TMP/files.expected"
   cmp -s "$TMP/files.expected" "$TMP/files.actual" || { echo "Unexpected or missing Nearby app files: $tree" >&2; return 1; }
   (cd "$tree" && find . -type l -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' f; do printf '%s\t%s\n' "$f" "$(readlink "$f")"; done) > "$TMP/links.actual"
-  cmp -s "$LINKS" "$TMP/links.actual" || { echo "Nearby app symlink mismatch: $tree" >&2; return 1; }
+  cmp -s "$links" "$TMP/links.actual" || { echo "Nearby app symlink mismatch: $tree" >&2; return 1; }
 }
 if [[ -e "$TARGET" || -L "$TARGET" ]]; then
   [[ -d "$TARGET" && ! -L "$TARGET" ]] || { echo "Unexpected Nearby app target: $TARGET" >&2; exit 1; }
@@ -96,8 +99,16 @@ if [[ -e "$TARGET" || -L "$TARGET" ]]; then
     printf '%s  %s\n' "$LEGACY_HOTSPOT" "$HOTSPOT" > "$TMP/previous.sha256"
     awk -v a="$WIFI" -v b="$BWU" 'substr($0,67)==a || substr($0,67)==b {print}' "$FILES" >> "$TMP/previous.sha256"
   fi
-  manifest "$TMP/previous.sha256" "$TMP/previous.manifest"
-  verify_tree "$TARGET" "$TMP/previous.manifest"
+  if ! { manifest "$TMP/previous.sha256" "$TMP/previous.manifest" && verify_tree "$TARGET" "$TMP/previous.manifest" 2> "$TMP/verify.err"; }; then
+    if [[ -f "$SAVED_FILES" && -f "$SAVED_LINKS" ]] && verify_tree "$TARGET" "$SAVED_FILES" "$SAVED_LINKS" 2> "$TMP/verify-stamp.err"; then
+      STALE=1
+      printf 'Pinned Nearby app source changed; rebuilding: %s\n' "$TARGET"
+    else
+      [[ ! -f "$TMP/verify.err" ]] || cat "$TMP/verify.err" >&2
+      printf 'Remove it to rebuild: %s %s\n' "$TARGET" "$STATE" >&2
+      exit 1
+    fi
+  fi
 elif [[ -e "$STATE" || -L "$STATE" ]]; then
   echo 'Overlay state exists without its SDK tree; resolve the interrupted preparation first' >&2; exit 1
 fi
@@ -133,7 +144,9 @@ fi
 (cd "$TREE" && shasum -a 256 "${OVERLAYS[@]}") > "$TMP/current.sha256"
 manifest "$TMP/current.sha256" "$TMP/current.manifest"
 verify_tree "$TREE" "$TMP/current.manifest"
-if [[ -d "$TARGET" ]] && cmp -s "$TMP/previous.sha256" "$TMP/current.sha256"; then
+if [[ -d "$TARGET" ]] && [[ "$STALE" == 0 ]] && cmp -s "$TMP/previous.sha256" "$TMP/current.sha256"; then
+  cp "$TMP/current.manifest" "$SAVED_FILES"
+  cp "$LINKS" "$SAVED_LINKS"
   echo "Verified pinned Nearby app source: $TARGET"
   exit 0
 fi
@@ -145,5 +158,7 @@ CREATED_NEW=1
 cp "$TMP/current.sha256" "$TMP/new-state"
 mv -f "$TMP/new-state" "$STATE"
 UPDATING=0
+cp "$TMP/current.manifest" "$SAVED_FILES"
+cp "$LINKS" "$SAVED_LINKS"
 rm -rf -- "$TMP/old"
 echo "Prepared pinned Nearby app source: $TARGET"
