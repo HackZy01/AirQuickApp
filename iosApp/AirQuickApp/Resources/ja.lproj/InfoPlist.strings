@@ -1,0 +1,3 @@
+"NSLocalNetworkUsageDescription" = "同じ LAN または相手の転送用 Wi-Fi を通じてファイルを送受信するために、ローカルネットワークを使用します。";
+"NSBluetoothAlwaysUsageDescription" = "近くの Android デバイスを見つけ、Quick Share の接続を開始するために Bluetooth を使用します。";
+"NSPhotoLibraryAddUsageDescription" = "この許可は、受信した写真や動画を写真ライブラリに追加するためだけに使用します。";

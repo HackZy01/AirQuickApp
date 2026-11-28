@@ -1,0 +1,116 @@
+name: AirQuickApp
+options:
+  developmentLanguage: en
+  deploymentTarget:
+    iOS: '16.0'
+packages:
+  NearbyConnections:
+    path: ../.build/airquick-app/nearby-sdk-product
+  SwiftProtobuf:
+    url: https://github.com/apple/swift-protobuf.git
+    exactVersion: 1.21.0
+  SwiftECC:
+    url: https://github.com/leif-ibsen/SwiftECC
+    exactVersion: 3.5.3
+  BigInt:
+    url: https://github.com/leif-ibsen/BigInt
+    exactVersion: 1.9.0
+targets:
+  AirQuickShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - AirQuickShareExtension
+      - path: AirQuickApp
+        includes:
+          - AirQuickSelection.swift
+          - SoundEvents.swift
+          - TransferWakeLock.swift
+          - Transport/AirQuickCommand.swift
+          - Transport/AirQuickDownloads.swift
+          - Transport/AirQuickBackgroundTask.swift
+          - Transport/AirQuickTransport.swift
+          - Transport/AirQuickThumbnails.swift
+          - Resources/**
+      - ../AirQuickCore/Sources/AirQuickCore
+    dependencies:
+      - sdk: NetworkExtension.framework
+      - package: NearbyConnections
+        product: NearbyConnections
+      - package: SwiftProtobuf
+      - package: SwiftECC
+      - package: BigInt
+    preBuildScripts:
+      - name: Build Shared framework
+        script: |
+          set -eu
+          export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 21 2>/dev/null || printf %s "/Applications/Android Studio.app/Contents/jbr/Contents/Home")}"
+          cd "$SRCROOT/.."
+          ./gradlew :shared:embedAndSignAppleFrameworkForXcode
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yyyywaiwai.AirQuickApp.ShareExtension
+        PRODUCT_NAME: AirQuickShareExtension
+        APPLICATION_EXTENSION_API_ONLY: YES
+        INFOPLIST_FILE: AirQuickShareExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: AirQuickShareExtension/AirQuickShareExtension.entitlements
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: FZ35ZF3CZV
+        SWIFT_VERSION: '5.0'
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) AIRQUICK_APP_PUBLIC_TRANSPORT AIRQUICK_APP_EXTENSION AIRQUICK_P2P_TRANSPORT AIRQUICK_P2P_SDK_GATE AIRQUICK_P2P_PUBLISH_ACK AIRQUICK_P2P_EPOCH_OPERATIONS'
+        OTHER_CFLAGS: '$(inherited) -DAQ_INGRESS_GATE_EXPERIMENT=1 -DAQ_P2P_GRAPH_READY=1'
+        OTHER_CPLUSPLUSFLAGS: '$(inherited) -DAQ_INGRESS_GATE_EXPERIMENT=1 -DAQ_P2P_GRAPH_READY=1'
+        OTHER_SWIFT_FLAGS: '$(inherited) -Xcc -DAQ_INGRESS_GATE_EXPERIMENT=1 -Xcc -DAQ_P2P_GRAPH_READY=1'
+        FRAMEWORK_SEARCH_PATHS: '$(inherited) $(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)'
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        TARGETED_DEVICE_FAMILY: '1,2'
+  AirQuickApp:
+    type: application
+    platform: iOS
+    sources:
+      - AirQuickApp
+      - ../AirQuickCore/Sources/AirQuickCore
+    dependencies:
+      - target: AirQuickShareExtension
+      - sdk: BackgroundTasks.framework
+      - sdk: NetworkExtension.framework
+      - sdk: Photos.framework
+      - sdk: PhotosUI.framework
+      - package: NearbyConnections
+        product: NearbyConnections
+      - package: SwiftProtobuf
+      - package: SwiftECC
+      - package: BigInt
+    preBuildScripts:
+      - name: Build Shared framework
+        script: |
+          set -eu
+          export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 21 2>/dev/null || printf %s "/Applications/Android Studio.app/Contents/jbr/Contents/Home")}"
+          cd "$SRCROOT/.."
+          ./gradlew :shared:embedAndSignAppleFrameworkForXcode
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yyyywaiwai.AirQuickApp
+        PRODUCT_NAME: AirQuickApp
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_FILE: AirQuickApp/Info.plist
+        CODE_SIGN_ENTITLEMENTS: AirQuickApp/AirQuickApp.entitlements
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: FZ35ZF3CZV
+        SWIFT_VERSION: '5.0'
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) AIRQUICK_APP_PUBLIC_TRANSPORT AIRQUICK_P2P_TRANSPORT AIRQUICK_P2P_SDK_GATE AIRQUICK_P2P_PUBLISH_ACK AIRQUICK_P2P_EPOCH_OPERATIONS'
+        OTHER_CFLAGS: '$(inherited) -DAQ_INGRESS_GATE_EXPERIMENT=1 -DAQ_P2P_GRAPH_READY=1'
+        OTHER_CPLUSPLUSFLAGS: '$(inherited) -DAQ_INGRESS_GATE_EXPERIMENT=1 -DAQ_P2P_GRAPH_READY=1'
+        OTHER_SWIFT_FLAGS: '$(inherited) -Xcc -DAQ_INGRESS_GATE_EXPERIMENT=1 -Xcc -DAQ_P2P_GRAPH_READY=1'
+        FRAMEWORK_SEARCH_PATHS: '$(inherited) $(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)'
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        TARGETED_DEVICE_FAMILY: '1,2'
+schemes:
+  AirQuickApp:
+    build:
+      targets:
+        AirQuickApp: all

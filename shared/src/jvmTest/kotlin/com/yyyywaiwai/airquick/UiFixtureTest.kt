@@ -1,0 +1,420 @@
+package com.yyyywaiwai.airquick
+
+import androidx.compose.runtime.*
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.LocalSystemTheme
+import androidx.compose.ui.SystemTheme
+import androidx.compose.ui.ImageComposeScene
+import javax.imageio.ImageIO
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Density
+import java.io.File
+import java.util.Locale
+import kotlin.test.BeforeTest
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertTrue
+import kotlin.test.assertEquals
+
+// shortcut: Compose 1.12.2 exposes only this deprecated test override; replace when a supported theme test API exists.
+@Suppress("DEPRECATION")
+@OptIn(InternalComposeUiApi::class)
+class UiFixtureTest {
+    private lateinit var originalLocale: Locale
+    @BeforeTest fun useJapanese() { originalLocale = Locale.getDefault(); Locale.setDefault(Locale.JAPAN) }
+    @AfterTest fun restoreLocale() { Locale.setDefault(originalLocale) }
+
+    @Test
+    fun followsSystemThemeChangesAndKeepsPickerActions() {
+        if (System.getProperty("os.name") != "Mac OS X" || System.getProperty("os.arch") != "aarch64") return
+        val bridge = AppBridge()
+        val commands = mutableListOf<String>()
+        bridge.onCommand = { commands.add(it) }
+        var dark by mutableStateOf(false)
+        val scene = ImageComposeScene(390, 844, density = Density(1f)) {
+            CompositionLocalProvider(LocalSystemTheme provides if (dark) SystemTheme.Dark else SystemTheme.Light) { AirQuickApp(bridge) }
+        }
+        try {
+            var frame = 0L
+            fun render() { repeat(3) { frame += 1_000_000_000L; scene.render(frame) } }
+            fun tap(label: String) {
+                val node = scene.semanticsOwners.flatMap { it.rootSemanticsNode.nodes() }.first { label in it.labels() }
+                scene.sendPointerEvent(PointerEventType.Press, node.boundsInWindow.center)
+                scene.sendPointerEvent(PointerEventType.Release, node.boundsInWindow.center)
+                render()
+            }
+            render()
+            tap("送信")
+            for (theme in listOf(false, true, false)) {
+                dark = theme
+                render()
+                val bytes = scene.render(frame).encodeToData()!!.bytes
+                val image = ImageIO.read(bytes.inputStream())
+                assertEquals(if (theme) 0xFF121318.toInt() else 0xFFF2F0F5.toInt(), image.getRGB(0, 100), "system theme must update the existing screen")
+                tap("ファイルを選択")
+                assertTrue(commands.last().contains("selectFiles"))
+                tap("写真・動画を選択")
+                assertTrue(commands.last().contains("selectPhotos"))
+            }
+        } finally { scene.close() }
+    }
+
+    @Test
+    fun photoAndFilePickersShareFilledRowAcrossLocales() {
+        if (System.getProperty("os.name") != "Mac OS X" || System.getProperty("os.arch") != "aarch64") return
+        val output = File("../../.build/airquick-app/picker-icons-20261107/fixtures").absoluteFile
+        for ((tag, labels) in mapOf(
+            "ja" to listOf("送信", "写真・動画を選択", "ファイルを選択"),
+            "en" to listOf("Send", "Select photos and videos", "Select files"),
+            "zh-Hans" to listOf("发送", "选择照片和视频", "选择文件"),
+        )) {
+            Locale.setDefault(Locale.forLanguageTag(tag))
+            for (dark in listOf(false, true)) for ((width, height) in listOf(375 to 812, 390 to 844, 820 to 1180)) {
+                val bridge = AppBridge()
+                val commands = mutableListOf<String>()
+                bridge.onCommand = { commands.add(it) }
+                val scene = ImageComposeScene(width, height, density = Density(1f)) {
+                    CompositionLocalProvider(LocalSystemTheme provides if (dark) SystemTheme.Dark else SystemTheme.Light) { AirQuickApp(bridge) }
+                }
+                try {
+                    var frame = 0L
+                    fun render() { repeat(3) { frame += 1_000_000_000L; scene.render(frame) } }
+                    fun nodes() = scene.semanticsOwners.flatMap { it.rootSemanticsNode.nodes() }
+                    fun tap(node: SemanticsNode) {
+                        scene.sendPointerEvent(PointerEventType.Press, node.boundsInWindow.center)
+                        scene.sendPointerEvent(PointerEventType.Release, node.boundsInWindow.center)
+                        render()
+                    }
+                    render()
+                    tap(nodes().first { labels[0] in it.labels() })
+                    val bytes = scene.render(frame).encodeToData()!!.bytes
+                    val file = File(output, "$tag/${if (dark) "dark" else "light"}-${width}dp.png")
+                    check(file.parentFile.mkdirs() || file.parentFile.isDirectory)
+                    file.writeBytes(bytes)
+                    val photos = nodes().first { labels[1] in it.labels() && it.config.getOrNull(SemanticsProperties.Role) == Role.Button }
+                    val files = nodes().first { labels[2] in it.labels() && it.config.getOrNull(SemanticsProperties.Role) == Role.Button }
+                    assertEquals(photos.boundsInWindow.top, files.boundsInWindow.top, "$tag/$width: pickers must share one row")
+                    assertEquals(photos.boundsInWindow.height, files.boundsInWindow.height, "$tag/$width: button heights must match")
+                    assertTrue(photos.boundsInWindow.right < files.boundsInWindow.left, "$tag/$width: photos must be left of files")
+                    assertTrue(photos.boundsInWindow.left >= 0 && files.boundsInWindow.right <= width, "$tag/$width: buttons must fit the screen")
+                    for (label in labels.drop(1)) {
+                        val node = nodes().first { label in it.labels() && it.config.getOrNull(SemanticsActions.GetTextLayoutResult) != null }
+                        val layouts = mutableListOf<TextLayoutResult>()
+                        assertTrue(node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts))
+                        val layout = layouts.single()
+                        assertEquals(1, layout.lineCount, "$tag/$width: $label must not wrap")
+                        assertTrue(!layout.isLineEllipsized(0) && layout.getLineRight(0) <= layout.size.width + 1f,
+                            "$tag/$width: $label must be fully visible")
+                    }
+                    val image = ImageIO.read(bytes.inputStream())
+                    for ((label, button) in listOf(labels[1] to photos, labels[2] to files)) {
+                        val bounds = button.boundsInWindow
+                        var iconPixels = 0
+                        val foreground = if (dark) 0xFF292B5C.toInt() else 0xFFFFFFFF.toInt()
+                        for (x in bounds.left.toInt() + 4 until bounds.left.toInt() + 22) {
+                            for (y in bounds.center.y.toInt() - 9 until bounds.center.y.toInt() + 9) {
+                                val pixel = image.getRGB(x, y)
+                                if ((0..16 step 8).all { shift -> kotlin.math.abs((pixel shr shift and 255) - (foreground shr shift and 255)) < 64 }) iconPixels++
+                            }
+                        }
+                        assertTrue(iconPixels > 8, "$tag/$width: $label must have a visible leading icon (bounds=$bounds, pixels=$iconPixels)")
+                    }
+                    for (node in listOf(photos, files)) {
+                        val bounds = node.boundsInWindow
+                        assertEquals(if (dark) 0xFFC1C1FF.toInt() else 0xFF57598E.toInt(),
+                            image.getRGB(bounds.center.x.toInt(), (bounds.bottom - 6).toInt()), "$tag/$width: both buttons must use the same filled primary style")
+                    }
+                    tap(photos); assertTrue(commands.last().contains("selectPhotos"))
+                    tap(files); assertTrue(commands.last().contains("selectFiles"))
+                } finally { scene.close() }
+            }
+        }
+    }
+
+    @Test
+    fun renderSettingsAndLicenseNavigation() {
+        if (System.getProperty("os.name") != "Mac OS X" || System.getProperty("os.arch") != "aarch64") return
+        val output = File("../../.build/airquick-app/appearance-20261107/fixtures/ja").absoluteFile
+        check(output.mkdirs() || output.isDirectory)
+        for (dark in listOf(false, true)) for ((width, height) in listOf(390 to 844, 820 to 1180)) {
+            val bridge = AppBridge()
+            val commands = mutableListOf<String>()
+            bridge.onCommand = { commands.add(it) }
+            bridge.update("""{"type":"status","deviceName":"Fixture phone","deviceType":1,"mediaSaveDestination":"photos","appVersion":"0.1.3","appBuild":"7"}""")
+            val scene = ImageComposeScene(width, height, density = Density(1f)) {
+                CompositionLocalProvider(LocalSystemTheme provides if (dark) SystemTheme.Dark else SystemTheme.Light) { AirQuickApp(bridge) }
+            }
+            try {
+                var frame = 0L
+                fun render() { frame += 1_000_000_000L; scene.render(frame) }
+                fun nodes() = scene.semanticsOwners.flatMap { it.rootSemanticsNode.nodes() }
+                fun tap(label: String) {
+                    val node = nodes().first { label in it.labels() }
+                    val position = node.boundsInWindow.center
+                    scene.sendPointerEvent(PointerEventType.Press, position)
+                    scene.sendPointerEvent(PointerEventType.Release, position)
+                    repeat(3) { render() }
+                }
+                render()
+                assertTrue(nodes().any { "AirQuickApp" in it.labels() })
+                assertTrue(nodes().none { "Quick Share" in it.labels() })
+                assertTrue(nodes().none { "戻る" in it.labels() }, "home must not offer back")
+                tap("その他のオプション")
+                tap("設定")
+                assertTrue(nodes().any { "写真・動画の保存先" in it.labels() })
+                assertTrue(nodes().any { it.labels().any { label -> label.contains("写真へのアクセス許可は不要") } })
+                assertTrue(nodes().any { it.labels().any { label -> label.contains("0.1.3（build 7）") } })
+                File(output, "${if (dark) "dark" else "light"}-${width}dp-settings.png").writeBytes(scene.render(frame).encodeToData()!!.bytes)
+                tap("アプリ内")
+                assertTrue(commands.any { it.contains("setMediaSaveDestination") && it.contains("app") })
+                tap("ライセンス")
+                assertTrue(nodes().any { "Compose Multiplatform / Material 3" in it.labels() })
+                assertTrue(nodes().any { "戻る" in it.labels() })
+                File(output, "${if (dark) "dark" else "light"}-${width}dp-licenses.png").writeBytes(scene.render(frame).encodeToData()!!.bytes)
+                assertTrue(nodes().none { it.labels().any { label -> label.contains("TERMS AND CONDITIONS FOR USE") } })
+                tap("Compose Multiplatform / Material 3")
+                assertTrue(nodes().any { it.labels().any { label -> label.contains("TERMS AND CONDITIONS FOR USE") } })
+                File(output, "${if (dark) "dark" else "light"}-${width}dp-license-expanded.png").writeBytes(scene.render(frame).encodeToData()!!.bytes)
+                tap("Compose Multiplatform / Material 3")
+                assertTrue(nodes().none { it.labels().any { label -> label.contains("TERMS AND CONDITIONS FOR USE") } })
+                tap("Kotlin / Kotlin Native runtime")
+                tap("Compose Multiplatform / Material 3")
+                assertTrue(nodes().count { it.labels().any { label -> label.contains("TERMS AND CONDITIONS FOR USE") } } == 1)
+            } finally { scene.close() }
+        }
+    }
+
+    @Test
+    fun renderSyntheticTransferStates() {
+        if (System.getProperty("os.name") != "Mac OS X" || System.getProperty("os.arch") != "aarch64") return
+        val output = File("../../.build/airquick-app/appearance-20261107/fixtures/ja").absoluteFile
+        check(output.mkdirs() || output.isDirectory)
+        val file = """{"name":"fixture.bin","url":"file:///fixture.bin","size":16777216}"""
+        for (dark in listOf(false, true)) for ((width, height) in listOf(390 to 844, 820 to 1180)) {
+            for (direction in listOf("incoming", "outgoing")) {
+                val states = if (direction == "incoming") listOf("consent", "receiving", "saving", "finished", "finished-photo", "finished-mixed", "finished-denied", "finished-cleanup", "failed")
+                    else listOf("waiting", "sending", "finished", "failed")
+                for (fixture in states) {
+                    val state = fixture.substringBefore('-')
+                    val bridge = AppBridge()
+                    val commands = mutableListOf<String>()
+                    bridge.onCommand = { commands.add(it) }
+                    bridge.update("""{"type":"status","deviceName":"Fixture iPad","receiving":true}""")
+                    val id = if (direction == "outgoing") {
+                        bridge.update("""{"type":"selection","files":[$file]}""")
+                        val peer = Peer("fixture-peer", "Fixture phone")
+                        bridge.update("""{"type":"devices","devices":[{"id":"fixture-peer","name":"Fixture phone"}]}""")
+                        bridge.send(peer)
+                        bridge.transfers.single().id
+                    } else "fixture-incoming"
+                    val photoResult = when (fixture) {
+                        "finished-mixed" -> ", \"photoSavedCount\":1, \"photoFailedCount\":1, \"photoSaveError\":\"photo_save_failed\""
+                        "finished-denied" -> ", \"photoSavedCount\":0, \"photoFailedCount\":1, \"photoSaveError\":\"photo_permission_denied\""
+                        "finished-photo" -> ", \"photoSavedCount\":1, \"photoCleanupFailedCount\":0"
+                        "finished-cleanup" -> ", \"photoSavedCount\":1, \"photoCleanupFailedCount\":1"
+                        else -> ""
+                    }
+                    val files = when (fixture) {
+                        "finished-mixed" -> """{"name":"fixture.jpg","size":1024},{"name":"fixture.mov","size":2048},$file"""
+                        "saving", "finished-denied", "finished-photo", "finished-cleanup" -> """{"name":"fixture.jpg","size":1024}"""
+                        else -> file
+                    }
+                    val urls = if (fixture == "finished-mixed" || fixture == "finished-cleanup") """"file:///fixture.jpg"""" else ""
+                    bridge.update("""{"type":"transfer","id":"$id","direction":"$direction","state":"$state","deviceName":"Fixture phone","pin":"1234","progress":0.42,"files":[$files],"urls":[$urls]$photoResult}""")
+                    check(bridge.transfers.single().state == state)
+                    val scene = ImageComposeScene(width, height, density = Density(1f)) {
+                        CompositionLocalProvider(LocalSystemTheme provides if (dark) SystemTheme.Dark else SystemTheme.Light) { AirQuickApp(bridge) }
+                    }
+                    try {
+                        scene.render(0)
+                        if (direction == "outgoing") {
+                            val point = Offset(width * 0.5f, height - 40f)
+                            scene.sendPointerEvent(PointerEventType.Press, point)
+                            scene.sendPointerEvent(PointerEventType.Release, point)
+                        }
+                        // Advance deterministically past the tab transition, then freeze the frame.
+                        for (second in 1L..3L) scene.render(second * 1_000_000_000L)
+                        repeat(3) { scene.render(3_000_000_000L) }
+                        if (direction == "outgoing") assertTrue(commands.any { it.contains("startDiscovery") }, "send tab was not selected")
+                        if (fixture == "saving" || fixture == "receiving") {
+                            val text = scene.semanticsOwners.flatMap { it.rootSemanticsNode.texts() }
+                            if (fixture == "saving") {
+                                assertTrue(text.any { it.contains("写真に保存しています") })
+                                assertTrue(text.none { it == "キャンセル" }, "photo saving must not offer cancellation")
+                            } else assertTrue(text.any { it == "キャンセル" })
+                        }
+                        if (fixture in setOf("finished-photo", "finished-mixed", "finished-cleanup")) {
+                            val text = scene.semanticsOwners.flatMap { it.rootSemanticsNode.texts() }
+                            assertTrue(text.none { it.contains("件保存しました") || it.contains("件削除しました") })
+                            assertTrue(text.any { it == "ダウンロードを表示" } == (fixture != "finished-photo"))
+                            if (fixture == "finished-cleanup") assertTrue(text.any { it.contains("削除できませんでした") })
+                        }
+                        val data = scene.render(3_000_000_000L).encodeToData() ?: error("PNG encoding failed")
+                        val bytes = data.bytes
+                        assertTrue(bytes.size > 1_000, "rendered fixture must not be empty")
+                        File(output, "${if (dark) "dark" else "light"}-${width}dp-$direction-$fixture.png").writeBytes(bytes)
+                    } finally {
+                        scene.close()
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun logsTabRendersThreeTabsControlsFilteringAndActionsAcrossLocales() {
+        if (System.getProperty("os.name") != "Mac OS X" || System.getProperty("os.arch") != "aarch64") return
+        val output = File("../../.build/airquick-app/logs-tab-20261114/fixtures").absoluteFile
+        for ((tag, labels) in mapOf(
+            "ja" to listOf("ログ", "更新", "エクスポート", "AirQuick", "エラー", "すべて", "クリア", "ログはまだありません"),
+            "en" to listOf("Logs", "Refresh", "Export", "AirQuick", "Errors", "All", "Clear", "No logs recorded yet"),
+            "zh-Hans" to listOf("日志", "刷新", "导出", "AirQuick", "错误", "全部", "清除", "暂无日志"),
+        )) {
+            Locale.setDefault(Locale.forLanguageTag(tag))
+            for (dark in listOf(false, true)) for ((width, height) in listOf(375 to 812, 390 to 844, 820 to 1180)) {
+                val bridge = AppBridge()
+                val commands = mutableListOf<String>()
+                bridge.onCommand = { command ->
+                    commands.add(command)
+                    if (command.contains("\"loadLogs\"")) {
+                        bridge.update("""{"type":"logs","entries":[{"time":1700000000123,"timeText":"23:10:00.123","level":"default","category":"UIKit","message":"system ui event"},{"time":1700000001456,"timeText":"23:10:01.456","level":"notice","category":"dev.airquick.core/p2p","message":"AirQuick: p2p phase phase=3"},{"time":1700000002789,"timeText":"23:10:02.789","level":"error","category":"com.yyyywaiwai.AirQuickApp/photos","message":"AirQuickApp: photo_import success=0 error_domain=PHPhotos error_code=1"}]}""")
+                    }
+                }
+                val scene = ImageComposeScene(width, height, density = Density(1f)) {
+                    CompositionLocalProvider(LocalSystemTheme provides if (dark) SystemTheme.Dark else SystemTheme.Light) { AirQuickApp(bridge) }
+                }
+                try {
+                    var frame = 0L
+                    fun render() { repeat(3) { frame += 1_000_000_000L; scene.render(frame) } }
+                    fun nodes() = scene.semanticsOwners.flatMap { it.rootSemanticsNode.nodes() }
+                    fun tap(node: SemanticsNode) {
+                        scene.sendPointerEvent(PointerEventType.Press, node.boundsInWindow.center)
+                        scene.sendPointerEvent(PointerEventType.Release, node.boundsInWindow.center)
+                        render()
+                    }
+                    render()
+                    tap(nodes().first { labels[0] in it.labels() })
+                    assertTrue(commands.any { it.contains("\"stopReceiving\"") })
+                    assertTrue(commands.any { it.contains("\"stopDiscovery\"") })
+                    assertTrue(commands.any { it.contains("\"loadLogs\"") })
+                    assertTrue(nodes().any { it.texts().any { t -> t.contains("AirQuick: p2p phase phase=3") } })
+                    assertTrue(nodes().any { it.texts().any { t -> t.contains("system ui event") } })
+                    val bytes = scene.render(frame).encodeToData()!!.bytes
+                    val file = File(output, "$tag/${if (dark) "dark" else "light"}-${width}dp-logs.png")
+                    check(file.parentFile.mkdirs() || file.parentFile.isDirectory)
+                    file.writeBytes(bytes)
+
+                    val refresh = nodes().first { labels[1] in it.labels() && it.config.getOrNull(SemanticsProperties.Role) == Role.Button }
+                    val export = nodes().first { labels[2] in it.labels() && it.config.getOrNull(SemanticsProperties.Role) == Role.Button }
+                    val clear = nodes().first { labels[6] in it.labels() && it.config.getOrNull(SemanticsProperties.Role) == Role.Button }
+                    assertEquals(refresh.boundsInWindow.top, export.boundsInWindow.top, "$tag/$width: Refresh and Export must share one row")
+                    assertTrue(refresh.boundsInWindow.left >= 0 && export.boundsInWindow.right <= width, "$tag/$width: action buttons must fit screen")
+                    assertTrue(clear.boundsInWindow.left >= 0 && clear.boundsInWindow.right <= width, "$tag/$width: Clear button must fit screen")
+                    for (label in listOf(labels[1], labels[2], labels[6])) {
+                        val node = nodes().first { label in it.labels() && it.config.getOrNull(SemanticsActions.GetTextLayoutResult) != null }
+                        val layouts = mutableListOf<TextLayoutResult>()
+                        assertTrue(node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts))
+                        val layout = layouts.single()
+                        assertEquals(1, layout.lineCount, "$tag/$width: $label must not wrap")
+                        assertTrue(!layout.isLineEllipsized(0) && layout.getLineRight(0) <= layout.size.width + 1f, "$tag/$width: $label must not clip")
+                    }
+
+                    tap(nodes().first { labels[4] in it.labels() })
+                    assertTrue(nodes().none { it.texts().any { t -> t.contains("system ui event") } })
+                    assertTrue(nodes().any { it.texts().any { t -> t.contains("photo_import success=0") } })
+                    tap(nodes().first { labels[3] in it.labels() })
+                    assertTrue(nodes().any { it.texts().any { t -> t.contains("AirQuick: p2p phase phase=3") } })
+                    tap(nodes().first { labels[5] in it.labels() })
+                    assertTrue(nodes().any { it.texts().any { t -> t.contains("system ui event") } })
+
+                    val before = commands.size
+                    tap(clear)
+                    assertTrue(commands.drop(before).any { it.contains("\"clearLogs\"") })
+                    assertTrue(nodes().none { it.texts().any { t -> t.contains("system ui event") } })
+                    assertTrue(nodes().any { it.texts().any { t -> t == labels[7] } })
+
+                    val beforeRefresh = commands.size
+                    tap(refresh)
+                    assertTrue(commands.drop(beforeRefresh).any { it.contains("\"loadLogs\"") })
+                    assertTrue(nodes().any { it.texts().any { t -> t.contains("AirQuick: p2p phase phase=3") } })
+                    tap(export)
+                    assertTrue(commands.last().contains("\"exportLogs\""))
+                } finally { scene.close() }
+            }
+        }
+    }
+
+    @Test
+    fun shareScreenReusesSendUiWithoutNavigationOrPickers() {
+        if (System.getProperty("os.name") != "Mac OS X" || System.getProperty("os.arch") != "aarch64") return
+        val originalLocale = Locale.getDefault()
+        try {
+            val cases = mapOf(
+                "ja" to Triple("閉じる", "ファイルを準備しています…", "選択中のファイル"),
+                "en" to Triple("Close", "Preparing files…", "Selected files"),
+                "zh-Hans" to Triple("关闭", "正在准备文件…", "已选文件"),
+            )
+            for ((tag, expected) in cases) {
+                Locale.setDefault(Locale.forLanguageTag(tag))
+                val (closeLabel, preparingLabel, selectedLabel) = expected
+                val bridge = AppBridge()
+                val commands = mutableListOf<String>()
+                var closed = 0
+                bridge.onCommand = { commands.add(it) }
+                bridge.update("""{"type":"status","deviceName":"Share iPhone","deviceType":1}""")
+                bridge.update("""{"type":"sharePreparation","preparing":true}""")
+                val scene = ImageComposeScene(390, 844, density = Density(1f)) {
+                    CompositionLocalProvider(LocalSystemTheme provides SystemTheme.Light) {
+                        AirQuickShareScreen(bridge) { closed += 1 }
+                    }
+                }
+                try {
+                    var frame = 0L
+                    fun render() { repeat(3) { frame += 1_000_000_000L; scene.render(frame) } }
+                    fun nodes() = scene.semanticsOwners.flatMap { it.rootSemanticsNode.nodes() }
+                    fun tap(node: SemanticsNode) {
+                        scene.sendPointerEvent(PointerEventType.Press, node.boundsInWindow.center)
+                        scene.sendPointerEvent(PointerEventType.Release, node.boundsInWindow.center)
+                        render()
+                    }
+                    render()
+                    assertTrue(commands.any { it.contains("\"status\"") })
+                    assertTrue(commands.any { it.contains("\"startDiscovery\"") })
+                    assertTrue(commands.none { it.contains("\"startReceiving\"") || it.contains("\"listDownloads\"") })
+                    assertTrue(nodes().any { preparingLabel in it.labels() })
+                    assertTrue(nodes().none { it.labels().any { label -> label in setOf("Logs", "ログ", "日志", "Receive", "受信", "接收", "Select files", "ファイルを選択", "选择文件") } })
+
+                    bridge.update("""{"type":"selection","files":[{"name":"SharedReport.pdf","url":"file:///SharedReport.pdf","size":1024}]}""")
+                    bridge.update("""{"type":"devices","devices":[{"id":"peer-1","name":"Pixel 9","type":1}]}""")
+                    render()
+                    assertTrue(nodes().any { selectedLabel in it.labels() })
+                    assertTrue(nodes().none { it.labels().any { label -> label in setOf("Clear selection", "選択を解除", "取消选择") } })
+
+                    tap(nodes().first { "Pixel 9" in it.labels() })
+                    assertTrue(commands.any { it.contains("\"send\"") && it.contains("\"peer-1\"") })
+
+                    tap(nodes().first { closeLabel in it.labels() })
+                    assertEquals(1, closed)
+                } finally { scene.close() }
+            }
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
+    }
+}
+
+private fun SemanticsNode.texts(): List<String> =
+    config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + children.flatMap { it.texts() }
+
+private fun SemanticsNode.nodes(): List<SemanticsNode> = listOf(this) + children.flatMap { it.nodes() }
+
+private fun SemanticsNode.labels(): List<String> =
+    config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } +
+        config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()

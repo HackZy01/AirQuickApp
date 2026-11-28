@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Exercise verified legacy migration and safe replacement of the app SDK."""
+import hashlib
+from difflib import unified_diff
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+repo = Path(__file__).resolve().parents[1]
+script = (repo / 'scripts/prepare-nearby-app.sh').read_text()
+hotspot = 'internal/platform/implementation/apple/Mediums/Hotspot/GNCHotspotMedium.m'
+wifi = 'internal/platform/implementation/apple/wifi_hotspot.mm'
+bwu = 'connections/implementation/mediums/wifi_hotspot/wifi_hotspot_bwu_handler.cc'
+pcp = 'connections/implementation/base_pcp_handler.cc'
+manager = 'connections/implementation/bwu_manager.cc'
+params = 'internal/platform/implementation/apple/Mediums/WiFiCommon/GNCNWParameters.m'
+gate = 'connections/implementation/aq_ble_peer_ready_gate.h'
+wait_discoverer = 'connections/swift/NearbyConnections/Sources/Discoverer.swift'
+package = 'Package.swift'
+old = [hotspot, wifi, bwu, 'connections/implementation/endpoint_channel.h',
+       'connections/implementation/base_endpoint_channel.h',
+       'connections/implementation/base_endpoint_channel.cc', pcp, gate,
+       'connections/implementation/mediums/ble.cc',
+       'internal/platform/implementation/apple/ble_medium.mm',
+       'internal/platform/implementation/apple/Mediums/BLE/GNCBLEMedium.h',
+       'internal/platform/implementation/apple/Mediums/BLE/GNCBLEMedium.m']
+previous_lan = [hotspot, pcp, manager, params]
+current = old + [params, wait_discoverer, package]
+digest = lambda data: hashlib.sha256(data).hexdigest()
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    for d in ('AirQuickCore/scripts', 'AirQuickCore/vendor/google-nearby', 'scripts/nearby-app', 'baseline'):
+        (root / d).mkdir(parents=True)
+    baseline = root / 'baseline'
+    for name in set(old + current + previous_lan + ['other/file']) - {gate}:
+        p = baseline / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text('base ' + name + '\n')
+    manifest = ''.join(f'{digest(p.read_bytes())}  ./{p.relative_to(baseline)}\n'
+                       for p in sorted(baseline.rglob('*')) if p.is_file())
+    vendor = root / 'AirQuickCore/vendor/google-nearby'
+    (vendor / 'source-files.sha256').write_text(manifest)
+    (vendor / 'source-symlinks.tsv').write_text('')
+    legacy = b'legacy stub'
+    script = script.replace('3449745b9feb56d4ff8ea5b4fc27b9a1c70e7856a27067a219517eef3cd69506', digest(manifest.encode()))
+    script = script.replace('3ead27cda666a395fafcd05f7b070ab3347f092a2a74d7a5e0adc14efc3c34be', digest(b''))
+    script = script.replace('440c6a388a8a579f9f6218a42439972aee5cc5fff7c06f77e810f9aa8608d601', digest(legacy))
+    prepare = root / 'scripts/prepare-nearby-app.sh'
+    prepare.write_text(script)
+    (root / 'AirQuickCore/scripts/prepare-nearby-sdk.sh').write_text('''#!/bin/bash
+set -eu
+root="$(cd "$(dirname "$0")/.." && pwd)"
+mkdir -p "$root/.build"
+cp -R "$AQ_NEARBY_SOURCE" "$root/.build/nearby-sdk-product"
+''')
+    app = root / 'scripts/nearby-app'
+    (app / 'GNCHotspotMedium.m').write_text('stub')
+    (app / 'aq_ble_peer_ready_gate.h').write_text('peer gate')
+    def make_patch(name, paths):
+        chunks = []
+        for path in paths:
+            text = (baseline / path).read_text()
+            chunks.extend(unified_diff(text.splitlines(keepends=True),
+                (text + name + '\n').splitlines(keepends=True),
+                fromfile='a/' + path, tofile='b/' + path))
+        (app / name).write_text(''.join(chunks))
+    make_patch('peer-recovered.patch', old[3:7])
+    def fake_script(name, paths):
+        (app / name).write_text(f"""from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+for name in {paths!r}:
+    p = root / name
+    p.write_text(p.read_text() + {name!r} + '\\n')
+""")
+    fake_script('redact-hotspot.py', [wifi, bwu])
+    fake_script('patch-ble-discovery.py', [pcp])
+    fake_script('patch-lan-cache-wait.py', [wait_discoverer])
+    fake_script('patch-network.py', [params])
+    fake_script('patch-package.py', [package])
+    output = root / '.build/airquick-app'
+    output.mkdir(parents=True)
+    target = output / 'nearby-sdk-product'
+    state = output / 'nearby-app-overlays.sha256'
+    env = dict(os.environ, AQ_NEARBY_SOURCE=str(baseline))
+    def run(ok=True):
+        r = subprocess.run(['bash', str(prepare), '--offline'], env=env, capture_output=True, text=True)
+        assert (r.returncode == 0) == ok, r.stdout + r.stderr
+    def install_previous(paths):
+        shutil.rmtree(target, ignore_errors=True)
+        shutil.copytree(baseline, target)
+        for name in paths:
+            p = target / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text('old overlay ' + name)
+        state.write_text(''.join(f'{digest((target / n).read_bytes())}  ./{n}\n' for n in paths))
+    def verify_current():
+        assert (target / hotspot).read_text() == 'stub'
+        assert (target / gate).read_text() == 'peer gate'
+        assert (target / params).read_text().endswith('patch-network.py\n')
+        assert (target / pcp).read_text().endswith('patch-ble-discovery.py\n')
+        assert (target / wait_discoverer).read_text().endswith('patch-lan-cache-wait.py\n')
+        assert (target / package).read_text().endswith('patch-package.py\n')
+        assert (target / manager).read_bytes() == (baseline / manager).read_bytes()
+        assert len(state.read_text().splitlines()) == 15
+    for paths in (old[:3], old, previous_lan, old + [params], old + [params, wait_discoverer]):
+        install_previous(paths)
+        edit = target / 'other/file'
+        original = edit.read_bytes()
+        edit.write_bytes(original + b' edited')
+        prevstate = state.read_bytes()
+        run(False)
+        assert edit.read_bytes() == original + b' edited' and state.read_bytes() == prevstate
+        edit.write_bytes(original)
+        (target / '.DS_Store').write_bytes(b'finder')
+        scheme = target / '.swiftpm/xcode/xcuserdata/test.xcuserdatad/xcschemes/xcschememanagement.plist'
+        scheme.parent.mkdir(parents=True)
+        scheme.write_bytes(b'scheme')
+        run()
+        verify_current()
+        assert (target / '.DS_Store').read_bytes() == b'finder' and scheme.read_bytes() == b'scheme'
+        run()
+    # Legacy untracked state, arbitrary subsets, local modifications and symlinks.
+    state.unlink()
+    shutil.rmtree(target)
+    shutil.copytree(baseline, target)
+    (target / hotspot).write_bytes(legacy)
+    run()
+    verify_current()
+    saved = state.read_bytes()
+    state.write_bytes(saved.splitlines(keepends=True)[0])
+    run(False)
+    state.write_bytes(saved)
+    for name in current + ['other/file']:
+        p = target / name
+        before = p.read_bytes()
+        p.write_bytes(before + b' changed')
+        run(False)
+        assert p.read_bytes() == before + b' changed'
+        p.write_bytes(before)
+    rogue = target / 'unexpected-link'
+    rogue.symlink_to(target / hotspot)
+    run(False)
+    rogue.unlink()
+    rogue = target / 'unexpected-file'
+    rogue.write_text('keep')
+    run(False)
+    assert rogue.read_text() == 'keep'
+    rogue.unlink()
+    # Failed state replacement rolls the entire tree and state back.
+    failbin = root / 'failbin'
+    failbin.mkdir()
+    (failbin / 'mv').write_text('''#!/bin/bash
+for last; do :; done
+if [[ "$last" == "$AQ_TEST_BLOCK_STATE" ]]; then exit 1; fi
+exec /bin/mv "$@"
+''')
+    (failbin / 'mv').chmod(0o755)
+    env['PATH'] = str(failbin) + os.pathsep + env['PATH']
+    env['AQ_TEST_BLOCK_STATE'] = str(state)
+    (app / 'GNCHotspotMedium.m').write_text('updated')
+    run(False)
+    verify_current()
+    assert state.read_bytes() == saved
+    env['PATH'] = os.environ['PATH']
+    del env['AQ_TEST_BLOCK_STATE']
+    run()
+    assert (target / hotspot).read_text() == 'updated'
+print('SDK migration, integrity and rollback: PASS')

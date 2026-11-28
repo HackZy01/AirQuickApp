@@ -1,0 +1,371 @@
+import Foundation
+import os
+#if canImport(UIKit)
+import UIKit
+#endif
+
+private let transportLog = OSLog(subsystem: "com.yyyywaiwai.AirQuickApp", category: "transport")
+private func logTransport(_ message: String, type: OSLogType = .default) {
+    os_log("%{public}@", log: transportLog, type: type, message)
+}
+
+/// Nearby transport. All calls and events are serialized on the main queue.
+public final class AirQuickTransport {
+    public static let shared = AirQuickTransport()
+    public var onEvent: ((String) -> Void)?
+
+    private let bridge = AQNearbyBridge.shared
+    private let defaults: UserDefaults
+    private let background: AirQuickBackgroundExecuting
+    private var mediaSaveDestination: String {
+        defaults.string(forKey: "AirQuickApp.mediaSaveDestination") == "app" ? "app" : "photos"
+    }
+    private var observers: [NSObjectProtocol] = []
+    private var discovering = false
+    private var receiving = false
+    private var discoveryRunning = false
+    private var receiverRunning = false
+    private var suspended = false
+    private var pendingConsent = Set<String>()
+    private var sending = Set<String>()
+    private var photoSaves = Set<String>()
+    private var completedIncoming = Set<String>()
+    private var acceptedIncoming = Set<String>()
+    private var backgroundTransfers: [String: Double] = [:]
+    private var backgroundSucceeded = true
+    private var expiredTransfers = Set<String>()
+    private var expiringIncoming = Set<String>()
+
+    private static func defaultDefaults() -> UserDefaults {
+        #if AIRQUICK_APP_PUBLIC_TRANSPORT
+        return AQAppDefaults
+        #else
+        return .standard
+        #endif
+    }
+
+    init(defaults: UserDefaults = AirQuickTransport.defaultDefaults(), background: AirQuickBackgroundExecuting = AirQuickBackgroundTask.shared) {
+        self.defaults = defaults
+        self.background = background
+        background.onExpiration = { [weak self] in self?.backgroundExpired() }
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: .init("AQDevicesChanged"), object: bridge, queue: .main) { [weak self] note in
+            self?.emit(["type": "devices", "devices": note.userInfo?["devices"] ?? []])
+        })
+        observers.append(center.addObserver(forName: .init("AQTransferChanged"), object: bridge, queue: .main) { [weak self] note in
+            self?.transferChanged(note.userInfo ?? [:])
+        })
+        #if canImport(UIKit) && AIRQUICK_APP_EXTENSION
+        observers.append(center.addObserver(forName: .NSExtensionHostDidEnterBackground, object: nil, queue: .main) { [weak self] _ in
+            self?.setSuspended(true)
+        })
+        observers.append(center.addObserver(forName: .NSExtensionHostDidBecomeActive, object: nil, queue: .main) { [weak self] _ in
+            self?.setSuspended(false)
+        })
+        #elseif canImport(UIKit)
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.setSuspended(true)
+        })
+        observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.setSuspended(false)
+        })
+        #endif
+    }
+
+    public func command(json: String) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.command(json: json) }
+            return
+        }
+        guard let command = AirQuickCommand.decode(json) else { error("invalid_command"); return }
+        switch command.action {
+        case "startDiscovery":
+            discovering = true
+            updateAvailability()
+            status()
+        case "stopDiscovery":
+            discovering = false
+            updateAvailability()
+            status()
+        case "startReceiving":
+            receiving = true
+            updateAvailability()
+            status()
+        case "stopReceiving":
+            receiving = false
+            updateAvailability()
+            status()
+        case "status":
+            status()
+        case "setDeviceName":
+            guard let value = command.deviceName, let name = AQNormalizedDeviceName(value) else { error("invalid_device_name"); return }
+            defaults.set(name, forKey: AQAppDeviceNameDefaultsKey)
+            bridge.refreshLocalIdentity()
+            status()
+        case "setMediaSaveDestination":
+            guard let destination = command.mediaSaveDestination, ["photos", "app"].contains(destination) else { error("invalid_save_destination"); return }
+            defaults.set(destination, forKey: "AirQuickApp.mediaSaveDestination")
+            status()
+        case "listDownloads":
+            listDownloads()
+        case "send":
+            send(command)
+        case "respond":
+            guard AirQuickCommand.validID(command.id), let id = command.id,
+                  let accept = command.accept, pendingConsent.remove(id) != nil else { error("invalid_consent"); return }
+            if accept && !suspended {
+                do {
+                    let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                    let root = documents.appendingPathComponent("Received", isDirectory: true)
+                    let destination = try AirQuickDownloads.makeDestination(root: root)
+                    acceptedIncoming.insert(id)
+                    beginTransfer(id, direction: "incoming")
+                    bridge.respond(to: id, accept: true, destination: destination)
+                } catch {
+                    bridge.respond(to: id, accept: false, destination: nil)
+                    self.error("destination_unavailable")
+                }
+            } else {
+                bridge.respond(to: id, accept: false, destination: nil)
+            }
+        case "cancel":
+            guard AirQuickCommand.validID(command.id), let id = command.id,
+                  command.direction == "incoming" || command.direction == "outgoing" else { error("invalid_cancel"); return }
+            if command.direction == "incoming" {
+                guard !photoSaves.contains(id), !completedIncoming.contains(id) else { return }
+                pendingConsent.remove(id)
+                bridge.cancelTransfer(id)
+            } else {
+                _ = bridge.cancelOutgoingTransfer(id)
+            }
+        default:
+            error("unknown_action")
+        }
+    }
+
+    private func send(_ command: AirQuickCommand) {
+        guard !suspended else { failSend(command.id, code: "backgrounded"); return }
+        guard AirQuickCommand.validID(command.id), let id = command.id,
+              AirQuickCommand.validID(command.deviceId), let device = command.deviceId,
+              !sending.contains(id), !expiredTransfers.contains("outgoing:" + id),
+              (command.urls == nil) != (command.text == nil) else { failSend(command.id, code: "invalid_send"); return }
+        if let text = command.text {
+            guard !text.isEmpty, text.utf8.count <= 4 * 1024 * 1024 else { failSend(id, code: "invalid_send"); return }
+            sending.insert(id)
+            beginTransfer(id, direction: "outgoing")
+            bridge.send(to: device, text: text, identifier: id)
+        } else if let strings = command.urls {
+            guard !strings.isEmpty, strings.count <= 1024 else { failSend(id, code: "invalid_send"); return }
+            let urls = strings.compactMap(URL.init(string:))
+            guard urls.count == strings.count, AQOutgoingURLsAreSupported(urls) else { failSend(id, code: "invalid_send"); return }
+            // The document picker copies selected files into the app sandbox before sending.
+            if urls.allSatisfy(\.isFileURL) {
+                let container = URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL.resolvingSymlinksInPath().path + "/"
+                guard urls.allSatisfy({ url in
+                    let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+                    guard path.hasPrefix(container), FileManager.default.isReadableFile(atPath: path),
+                          let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isRegularFileKey]) else { return false }
+                    return values.isRegularFile == true
+                }) else { failSend(id, code: "invalid_file"); return }
+            }
+            sending.insert(id)
+            beginTransfer(id, direction: "outgoing")
+            bridge.send(to: device, urls: urls, identifier: id)
+        }
+    }
+
+    private func failSend(_ id: String?, code: String) {
+        guard AirQuickCommand.validID(id), let id, !sending.contains(id) else { error(code); return }
+        emit(["type": "transfer", "id": id, "direction": "outgoing", "state": "failed", "error": code])
+    }
+
+    private func transferChanged(_ info: [AnyHashable: Any]) {
+        guard let id = info["id"] as? String, let direction = info["direction"] as? String,
+              let state = info["state"] as? String else { return }
+        let key = direction + ":" + id
+        guard !expiredTransfers.contains(key) else { return }
+        if direction == "incoming" && (photoSaves.contains(id) || completedIncoming.contains(id)) { return }
+        let incomingExpired = direction == "incoming" && expiringIncoming.contains(id)
+        if incomingExpired {
+            guard ["finished", "failed", "cancelled"].contains(state) else { return }
+            expiringIncoming.remove(id)
+            if state != "finished" { expiredTransfers.insert(key) }
+        }
+        if direction == "incoming" && state == "consent" {
+            guard !suspended else { bridge.respond(to: id, accept: false, destination: nil); return }
+            pendingConsent.insert(id)
+        }
+        if let progress = info["progress"] as? Double, progress.isFinite, backgroundTransfers[key] != nil {
+            // Reserve the final unit for preview generation and the Photos transaction.
+            backgroundTransfers[key] = min(0.99, max(0, progress))
+            updateBackgroundProgress()
+        }
+        if ["consent", "finished", "failed", "cancelled"].contains(state) {
+            logTransport("AirQuickApp: transfer direction=\(direction) state=\(state)", type: state == "failed" ? .error : .default)
+        }
+        if ["finished", "failed", "cancelled"].contains(state) {
+            if direction == "incoming" { pendingConsent.remove(id); acceptedIncoming.remove(id) }
+            if direction == "outgoing" { sending.remove(id) }
+        }
+        var event = info.reduce(into: [String: Any]()) { result, item in
+            if let key = item.key as? String { result[key] = item.value }
+        }
+        event["type"] = "transfer"
+        let urls = event["urls"] as? [URL] ?? []
+        if event["urls"] is [URL] { event["urls"] = urls.map(\.absoluteString) }
+        if state == "failed" { event["error"] = "transfer_failed" }
+        if incomingExpired && state != "finished" {
+            event["state"] = "failed"
+            event["error"] = "background_expired"
+        }
+        if direction == "incoming" && state == "finished" {
+            completedIncoming.insert(id)
+            let saveToPhotos = mediaSaveDestination == "photos"
+            // Capture the preview before Photos can remove the app's original.
+            AirQuickThumbnails.load(urls) { [weak self] thumbnail in
+                guard let self else { return }
+                var previewEvent = event
+                previewEvent["thumbnail"] = thumbnail
+                #if !AIRQUICK_APP_EXTENSION
+                let media = urls.filter { $0.isFileURL && AirQuickPhotos.isMedia($0) }
+                guard saveToPhotos, !media.isEmpty else {
+                    self.emit(previewEvent)
+                    self.finishTransfer(id, direction: direction, success: true)
+                    return
+                }
+                self.photoSaves.insert(id)
+                var savingEvent = previewEvent
+                savingEvent["state"] = "saving"
+                self.emit(savingEvent)
+                AirQuickPhotos.save(media) { [weak self] result in
+                    guard let self, self.photoSaves.remove(id) != nil else { return }
+                    var finishedEvent = previewEvent
+                    finishedEvent["photoSavedCount"] = result.savedCount
+                    finishedEvent["photoFailedCount"] = result.failedCount
+                    finishedEvent["photoSaveError"] = result.error
+                    finishedEvent["photoCleanupFailedCount"] = result.cleanupFailedCount
+                    let removed = Set(result.removedURLs.map(\.standardizedFileURL))
+                    finishedEvent["urls"] = urls.filter { !removed.contains($0.standardizedFileURL) }.map(\.absoluteString)
+                    self.emit(finishedEvent)
+                    self.finishTransfer(id, direction: direction, success: result.failedCount == 0)
+                }
+                #else
+                _ = saveToPhotos
+                self.emit(previewEvent)
+                self.finishTransfer(id, direction: direction, success: true)
+                #endif
+            }
+            updateAvailability()
+            return
+        }
+        emit(event)
+        if ["finished", "failed", "cancelled"].contains(state) {
+            finishTransfer(id, direction: direction, success: state == "finished")
+        }
+    }
+
+    func setSuspended(_ value: Bool) {
+        guard suspended != value else { return }
+        suspended = value
+        if value {
+            for id in pendingConsent { bridge.respond(to: id, accept: false, destination: nil) }
+            pendingConsent.removeAll()
+            if !backgroundTransfers.isEmpty && !background.isRunning { backgroundExpired() }
+        }
+        updateAvailability()
+        status()
+    }
+
+    private func updateAvailability() {
+        let discover = discovering && !suspended
+        let discoveryChanged = discover != discoveryRunning
+        if discoveryChanged {
+            discoveryRunning = discover
+            if discover { bridge.startDiscovery() } else { bridge.stopDiscovery() }
+        }
+        let receive = receiving && (!suspended || (!acceptedIncoming.isEmpty && background.isRunning))
+        let receiveChanged = receive != receiverRunning
+        if receiveChanged {
+            receiverRunning = receive
+            if receive { bridge.startReceiving() } else { bridge.stopReceiving() }
+        }
+        if discoveryChanged || receiveChanged {
+            logTransport("AirQuickApp: availability discovery=\(discoveryRunning ? 1 : 0) receiving=\(receiverRunning ? 1 : 0)")
+        }
+    }
+
+    private func beginTransfer(_ id: String, direction: String) {
+        if backgroundTransfers.isEmpty { backgroundSucceeded = true; background.begin() }
+        backgroundTransfers[direction + ":" + id] = 0
+        updateBackgroundProgress()
+    }
+
+    private func finishTransfer(_ id: String, direction: String, success: Bool) {
+        guard backgroundTransfers.removeValue(forKey: direction + ":" + id) != nil else { return }
+        backgroundSucceeded = backgroundSucceeded && success
+        if backgroundTransfers.isEmpty { background.end(success: backgroundSucceeded) }
+        else { updateBackgroundProgress() }
+        updateAvailability()
+        if suspended { status() }
+    }
+
+    private func updateBackgroundProgress() {
+        guard !backgroundTransfers.isEmpty else { return }
+        background.update(progress: backgroundTransfers.values.reduce(0, +) / Double(backgroundTransfers.count))
+    }
+
+    private func backgroundExpired() {
+        let active = Array(backgroundTransfers.keys)
+        backgroundTransfers.removeAll()
+        for key in active {
+            let incoming = key.hasPrefix("incoming:")
+            let id = String(key.dropFirst(9))
+            // PhotoKit owns a committed save; preserve its files and reconcile the callback after resuming.
+            if incoming && completedIncoming.contains(id) { continue }
+            if incoming {
+                // Publication can win cancellation; let the core's terminal decide whether files finished.
+                acceptedIncoming.remove(id)
+                expiringIncoming.insert(id)
+                bridge.cancelTransfer(id)
+                continue
+            }
+            // A queued terminal may already have removed the native outgoing transfer.
+            guard bridge.cancelOutgoingTransfer(id) else { continue }
+            expiredTransfers.insert(key)
+            sending.remove(id)
+            emit(["type": "transfer", "id": id, "direction": incoming ? "incoming" : "outgoing",
+                  "state": "failed", "error": "background_expired"])
+        }
+        background.end(success: false)
+        updateAvailability()
+        status()
+    }
+
+    private func status() {
+        emit(["type": "status", "deviceName": AQCurrentHostName(defaults: defaults),
+              "deviceType": AQCurrentDeviceType().rawValue, "mediaSaveDestination": mediaSaveDestination,
+              "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+              "appBuild": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
+              "receiving": receiverRunning, "discovering": discoveryRunning])
+    }
+
+    private func listDownloads() {
+        do {
+            let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            let root = documents.appendingPathComponent("Received", isDirectory: true)
+            let files = try AirQuickDownloads.files(root: root)
+            emit(["type": "history", "files": files])
+        } catch { self.error("history_unavailable") }
+    }
+
+    private func error(_ code: String) {
+        logTransport("AirQuickApp: transport_error code=\(code)", type: .error)
+        emit(["type": "error", "code": code])
+    }
+    private func emit(_ event: [String: Any]) {
+        guard JSONSerialization.isValidJSONObject(event),
+              let data = try? JSONSerialization.data(withJSONObject: event),
+              let json = String(data: data, encoding: .utf8) else { return }
+        onEvent?(json)
+    }
+}

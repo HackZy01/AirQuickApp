@@ -1,0 +1,9 @@
+"file_read_failed" = "未能读取文件";
+"file_count_limit" = "请选择 1–1024 个文件。";
+"file_size_limit" = "只能选择普通文件，总大小不得超过 4 GiB。";
+"not_enough_space" = "可用空间不足。";
+"file_changed" = "文件大小在复制过程中发生了变化。";
+"ok" = "确定";
+"background_transfer_title" = "AirQuick 传输";
+"background_transfer_subtitle" = "正在发送和接收文件";
+"log_export_failed" = "未能导出日志";

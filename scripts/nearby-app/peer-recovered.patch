@@ -1,0 +1,126 @@
+--- a/connections/implementation/base_endpoint_channel.cc
++++ b/connections/implementation/base_endpoint_channel.cc
+@@ -15,6 +15,8 @@
+ #include "connections/implementation/base_endpoint_channel.h"
+ 
+ #include <cassert>
++#include <os/log.h>
++#define AQ_PEER_GATE_LOG(stage) os_log(OS_LOG_DEFAULT, "AirQuickGate: " stage)
+ #include <climits>
+ #include <cstddef>
+ #include <cstdint>
+@@ -139,6 +141,7 @@
+           crypto_context_->DecodeMessageFromPeer(input);
+       if (decrypted_data) {
+         result = ByteArray(std::move(*decrypted_data));
++        if (parser::FromBytes(result.AsStringView()).ok() && aq_ble_peer_ready_gate_.AuthenticatedFrame()) AQ_PEER_GATE_LOG("authenticated");
+       } else {
+         // It could be a protocol race, where remote party sends a KEEP_ALIVE
+         // or DISCONNECTION before encryption is setup on their side, and we
+@@ -196,12 +199,18 @@
+   absl::string_view  data_to_write = data;
+   // Make sure encrypted message is value until end of function.
+   std::unique_ptr<std::string> encrypted;
+-  {
++  while (true) {
++    if (!aq_ble_peer_ready_gate_.Wait()) {
++      if (aq_ble_peer_ready_gate_.TimedOut()) AQ_PEER_GATE_LOG("timeout");
++      else AQ_PEER_GATE_LOG("closed");
++      return {Exception::kIo};
++    }
+     // Holding both mutexes is necessary to prevent the keep alive and payload
+     // threads from writing encrypted messages out of order which causes a
+     // failure to decrypt on the reader side. However we need to release the
+     // crypto lock after encrypting to ensure read decryption is not blocked.
+     absl::MutexLock lock(writer_mutex_);
++    if (!aq_ble_peer_ready_gate_.CanWrite()) continue;
+     {
+       absl::MutexLock crypto_lock(crypto_mutex_);
+       if (IsEncryptionEnabledLocked()) {
+@@ -248,6 +257,7 @@
+                    << ": Failed to flush writer: " << flush_exception.value;
+       return flush_exception;
+     }
++    break;
+   }
+ 
+   {
+@@ -258,6 +268,7 @@
+ }
+ 
+ void BaseEndpointChannel::Close() {
++  aq_ble_peer_ready_gate_.Close();
+   {
+     // In case channel is paused, resume it first thing.
+     MutexLock lock(&is_paused_mutex_);
+@@ -360,6 +371,11 @@
+   crypto_context_ = context;
+ }
+ 
++void BaseEndpointChannel::AQArmBlePeerReadyGate() {
++  absl::MutexLock lock(writer_mutex_);
++  if (aq_ble_peer_ready_gate_.Arm()) AQ_PEER_GATE_LOG("armed");
++}
++
+ void BaseEndpointChannel::DisableEncryption() {
+   absl::MutexLock crypto_lock(crypto_mutex_);
+   crypto_context_.reset();
+@@ -378,6 +394,7 @@
+   std::unique_ptr<std::string> decrypted_data =
+       crypto_context_->DecodeMessageFromPeer(data.string_data());
+   if (decrypted_data) {
++    if (parser::FromBytes(*decrypted_data).ok() && aq_ble_peer_ready_gate_.AuthenticatedFrame()) AQ_PEER_GATE_LOG("authenticated");
+     return ExceptionOr<ByteArray>(ByteArray(std::move(*decrypted_data)));
+   }
+   return Exception::kExecution;
+--- a/connections/implementation/base_endpoint_channel.h
++++ b/connections/implementation/base_endpoint_channel.h
+@@ -25,6 +25,7 @@
+ #include "absl/time/time.h"
+ #include "connections/implementation/analytics/analytics_recorder.h"
+ #include "connections/implementation/endpoint_channel.h"
++#include "connections/implementation/aq_ble_peer_ready_gate.h"
+ #include "internal/platform/byte_array.h"
+ #include "internal/platform/condition_variable.h"
+ #include "internal/platform/exception.h"
+@@ -69,6 +70,7 @@
+   int GetTryCount() const override;
+   int GetMaxTransmitPacketSize() const override;
+   void EnableEncryption(std::shared_ptr<EncryptionContext> context) override;
++  void AQArmBlePeerReadyGate() override;
+   void DisableEncryption() override;
+   bool IsEncrypted() override;
+   ExceptionOr<ByteArray> TryDecrypt(const ByteArray& data) override;
+@@ -147,6 +149,7 @@
+   absl::Mutex reader_mutex_;
+   InputStream* reader_ ABSL_PT_GUARDED_BY(reader_mutex_);
+ 
++  AQBlePeerReadyGate aq_ble_peer_ready_gate_;
+   absl::Mutex writer_mutex_;
+   OutputStream* writer_ ABSL_PT_GUARDED_BY(writer_mutex_);
+ 
+--- a/connections/implementation/base_pcp_handler.cc
++++ b/connections/implementation/base_pcp_handler.cc
+@@ -2602,6 +2602,10 @@
+     CHECK(context);  // there is no way how this can fail, if Verify succeeded.
+     // If it did, it's a UKEY2 protocol bug.
+ 
++    if (pending_connection_info.is_incoming &&
++        (medium == Medium::BLE || medium == Medium::BLE_L2CAP)) {
++      endpint_channel->AQArmBlePeerReadyGate();
++    }
+     if (!channel_manager_->EncryptChannelForEndpoint(endpoint_id,
+                                                      std::move(context))) {
+       response_code = {Status::kEndpointUnknown};
+--- a/connections/implementation/endpoint_channel.h
++++ b/connections/implementation/endpoint_channel.h
+@@ -89,6 +89,9 @@
+   // Enables encryption on the EndpointChannel.
+   virtual void EnableEncryption(std::shared_ptr<EncryptionContext> context) = 0;
+ 
++  // App-only barrier for incoming BLE after both connection responses.
++  virtual void AQArmBlePeerReadyGate() {}
++
+   // Disables encryption on the EndpointChannel.
+   virtual void DisableEncryption() = 0;
+ 

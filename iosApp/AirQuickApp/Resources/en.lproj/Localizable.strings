@@ -1,0 +1,9 @@
+"file_read_failed" = "Could not read files";
+"file_count_limit" = "Select between 1 and 1024 files.";
+"file_size_limit" = "Select regular files only, up to 4 GiB in total.";
+"not_enough_space" = "There is not enough free space.";
+"file_changed" = "The file size changed while copying.";
+"ok" = "OK";
+"background_transfer_title" = "AirQuick transfer";
+"background_transfer_subtitle" = "Sending and receiving files";
+"log_export_failed" = "Could not export logs";

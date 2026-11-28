@@ -1,0 +1,3 @@
+[submodule "AirQuickCore"]
+	path = AirQuickCore
+	url = https://github.com/yyyywaiwai/AirQuickCore.git

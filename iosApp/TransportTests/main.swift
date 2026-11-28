@@ -1,0 +1,384 @@
+import Foundation
+
+func check(_ condition: @autoclosure () -> Bool, line: Int = #line) { precondition(condition(), "line \(line)") }
+check(AirQuickCommand.decode(#"{"action":"respond","id":"id","accept":true}"#)?.accept == true)
+check(AirQuickCommand.decode(#"{"action":"respond","accept":"true"}"#) == nil)
+check(AirQuickCommand.decode("not json") == nil)
+check(AirQuickCommand.decode(String(repeating: "a", count: 5 * 1024 * 1024 + 1)) == nil)
+check(AirQuickCommand.validID("peer-1"))
+check(!AirQuickCommand.validID(""))
+check(!AirQuickCommand.validID("a\nb"))
+check(!AirQuickCommand.validID(String(repeating: "a", count: 129)))
+print("AirQuickCommand tests passed")
+
+let suiteName = "AirQuickTransportTests.\(UUID().uuidString)"
+let preferences = UserDefaults(suiteName: suiteName)!
+defer { preferences.removePersistentDomain(forName: suiteName) }
+let background = MockBackgroundExecution()
+let transport = AirQuickTransport(defaults: preferences, background: background)
+var events: [[String: Any]] = []
+transport.onEvent = { json in
+    guard let data = json.data(using: .utf8), let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { preconditionFailure("Invalid event") }
+    events.append(event)
+}
+func command(_ fields: [String: Any]) {
+    transport.command(json: String(data: try! JSONSerialization.data(withJSONObject: fields), encoding: .utf8)!)
+}
+transport.command(json: #"{"action":"status"}"#)
+check(events.last?["mediaSaveDestination"] as? String == "photos")
+check(events.last?["deviceType"] as? Int == 1)
+check(events.last?["appVersion"] is String && events.last?["appBuild"] is String)
+command(["action": "setDeviceName", "deviceName": "  受信用 iPhone 📱  "])
+check(events.last?["deviceName"] as? String == "受信用 iPhone 📱")
+check(AQNearbyBridge.shared.identityRefreshes == 1)
+check(UserDefaults(suiteName: suiteName)?.string(forKey: AQAppDeviceNameDefaultsKey) == "受信用 iPhone 📱")
+check(EndpointInfo(data: EndpointInfo(name: AQCurrentHostName(defaults: preferences), deviceType: AQCurrentDeviceType()).serialize())?.name == "受信用 iPhone 📱")
+for name in ["", "  \n  ", "a\nb", "a\u{7f}b", "a\u{85}b", String(repeating: "a", count: 101), String(repeating: "あ", count: 34)] {
+    command(["action": "setDeviceName", "deviceName": name])
+    check(events.last?["code"] as? String == "invalid_device_name")
+    check(preferences.string(forKey: AQAppDeviceNameDefaultsKey) == "受信用 iPhone 📱")
+}
+for name in [String(repeating: "a", count: 100), String(repeating: "あ", count: 33) + "a"] {
+    command(["action": "setDeviceName", "deviceName": name])
+    check(events.last?["deviceName"] as? String == name)
+}
+command(["action": "setMediaSaveDestination", "mediaSaveDestination": "app"])
+check(events.last?["mediaSaveDestination"] as? String == "app")
+check(UserDefaults(suiteName: suiteName)?.string(forKey: "AirQuickApp.mediaSaveDestination") == "app")
+command(["action": "setMediaSaveDestination", "mediaSaveDestination": "invalid"])
+check(events.last?["code"] as? String == "invalid_save_destination")
+check(preferences.string(forKey: "AirQuickApp.mediaSaveDestination") == "app")
+command(["action": "setMediaSaveDestination", "mediaSaveDestination": "photos"])
+transport.command(json: #"{"action":"startDiscovery"}"#)
+transport.command(json: #"{"action":"startDiscovery"}"#)
+check(AQNearbyBridge.shared.discoveries == 1)
+check(events.last?["type"] as? String == "status")
+check(events.last?["discovering"] as? Bool == true)
+transport.command(json: #"{"action":"startReceiving"}"#)
+check(AQNearbyBridge.shared.receivers == 1)
+transport.setSuspended(true)
+check(AQNearbyBridge.shared.receivers == 0)
+check(AQNearbyBridge.shared.discoveries == 0)
+check(events.last?["discovering"] as? Bool == false)
+transport.setSuspended(true)
+check(AQNearbyBridge.shared.discoveries == 0)
+transport.setSuspended(false)
+check(AQNearbyBridge.shared.receivers == 1)
+check(AQNearbyBridge.shared.discoveries == 1)
+check(events.last?["discovering"] as? Bool == true)
+transport.setSuspended(true)
+transport.command(json: #"{"action":"send","id":"offline","deviceId":"peer","text":"hello"}"#)
+check(events.last?["error"] as? String == "backgrounded")
+transport.command(json: #"{"action":"stopReceiving"}"#)
+transport.command(json: #"{"action":"stopDiscovery"}"#)
+transport.setSuspended(false)
+check(AQNearbyBridge.shared.receivers == 0)
+check(AQNearbyBridge.shared.discoveries == 0)
+transport.command(json: #"{"action":"startDiscovery"}"#)
+check(AQNearbyBridge.shared.discoveries == 1)
+transport.command(json: #"{"action":"respond","id":"pending","accept":false}"#)
+check(AQNearbyBridge.shared.responses.isEmpty)
+check(events.last?["code"] as? String == "invalid_consent")
+NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared, userInfo: ["id": "pending", "direction": "incoming", "state": "consent"])
+transport.command(json: #"{"action":"respond","id":"pending","accept":false}"#)
+transport.command(json: #"{"action":"respond","id":"pending","accept":false}"#)
+check(AQNearbyBridge.shared.responses.count == 1)
+transport.command(json: #"{"action":"send","id":"tx","deviceId":"peer","text":"hello"}"#)
+check(AQNearbyBridge.shared.sentTexts == ["hello"])
+transport.command(json: #"{"action":"send","id":"tx","deviceId":"peer","text":"again"}"#)
+check(AQNearbyBridge.shared.sentTexts == ["hello"])
+let resultURL = URL(fileURLWithPath: "/test.txt")
+NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared, userInfo: ["id": "pending", "direction": "incoming", "state": "finished", "urls": [resultURL]])
+check((events.last?["urls"] as? [String]) == [resultURL.absoluteString])
+check(events.last?["state"] as? String == "finished")
+check(AirQuickPhotos.requests.isEmpty)
+
+let photo = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jpg")
+let video = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
+try Data("original photo".utf8).write(to: photo)
+try Data("original video".utf8).write(to: video)
+defer { try? FileManager.default.removeItem(at: photo); try? FileManager.default.removeItem(at: video) }
+let photoInfo: [AnyHashable: Any] = ["id": "photos", "direction": "incoming", "state": "finished", "urls": [photo, resultURL, video]]
+NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared, userInfo: photoInfo)
+check(AirQuickPhotos.requests == [[photo, video]])
+check(Thread.isMainThread)
+check(events.last?["state"] as? String == "saving")
+check(events.last?["thumbnail"] as? String == AirQuickThumbnails.preview)
+check(events.last?["id"] as? String == "photos")
+check((events.last?["urls"] as? [String]) == [photo, resultURL, video].map(\.absoluteString))
+let eventCount = events.count
+NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared, userInfo: photoInfo)
+for late in ["receiving", "failed", "cancelled"] {
+    NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared, userInfo: ["id": "photos", "direction": "incoming", "state": late])
+}
+check(events.count == eventCount && AirQuickPhotos.requests.count == 1)
+transport.command(json: #"{"action":"cancel","id":"photos","direction":"incoming"}"#)
+check(AQNearbyBridge.shared.cancelledTransfers.isEmpty)
+let completion = AirQuickPhotos.completions.removeFirst()
+completion(AirQuickPhotoSaveResult(savedCount: 1, failedCount: 1, error: "photo_save_failed", removedURLs: [photo]))
+check(events.last?["state"] as? String == "finished")
+check(events.last?["photoSavedCount"] as? Int == 1)
+check(events.last?["photoFailedCount"] as? Int == 1)
+check(events.last?["photoSaveError"] as? String == "photo_save_failed")
+check((events.last?["urls"] as? [String]) == [resultURL, video].map(\.absoluteString))
+check(events.last?["photoCleanupFailedCount"] as? Int == 0)
+check((try? Data(contentsOf: photo)) == Data("original photo".utf8))
+check((try? Data(contentsOf: video)) == Data("original video".utf8))
+let afterCompletion = events.count
+completion(AirQuickPhotoSaveResult(savedCount: 2, failedCount: 0, error: ""))
+NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared, userInfo: photoInfo)
+NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared, userInfo: ["id": "photos", "direction": "incoming", "state": "receiving"])
+check(events.count == afterCompletion && AirQuickPhotos.requests.count == 1)
+let deniedInfo: [AnyHashable: Any] = ["id": "denied", "direction": "incoming", "state": "finished", "urls": [photo]]
+NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared, userInfo: deniedInfo)
+check(events.last?["state"] as? String == "saving")
+check(events.last?["thumbnail"] as? String == AirQuickThumbnails.preview)
+AirQuickPhotos.completions.removeFirst()(AirQuickPhotoSaveResult(savedCount: 0, failedCount: 1, error: "photo_permission_denied"))
+check(events.last?["state"] as? String == "finished")
+check(events.last?["photoSaveError"] as? String == "photo_permission_denied")
+check((try? Data(contentsOf: photo)) == Data("original photo".utf8))
+for id in ["first-concurrent", "second-concurrent"] {
+    NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared,
+                                    userInfo: ["id": id, "direction": "incoming", "state": "finished", "urls": [photo]])
+}
+check(AirQuickPhotos.completions.count == 2)
+let firstCompletion = AirQuickPhotos.completions.removeFirst()
+let secondCompletion = AirQuickPhotos.completions.removeFirst()
+secondCompletion(AirQuickPhotoSaveResult(savedCount: 1, failedCount: 0, error: ""))
+check(events.last?["id"] as? String == "second-concurrent")
+check(events.last?["photoSavedCount"] as? Int == 1)
+let concurrentCount = events.count
+NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared,
+                                userInfo: ["id": "first-concurrent", "direction": "incoming", "state": "failed"])
+check(events.count == concurrentCount)
+firstCompletion(AirQuickPhotoSaveResult(savedCount: 1, failedCount: 0, error: "", cleanupFailedCount: 1))
+check(events.last?["id"] as? String == "first-concurrent")
+check(events.last?["photoSaveError"] as? String == "")
+check(events.last?["photoCleanupFailedCount"] as? Int == 1)
+check(events.last?["urls"] as? [String] == [photo.absoluteString])
+command(["action": "setMediaSaveDestination", "mediaSaveDestination": "app"])
+let requestsBeforeAppSave = AirQuickPhotos.requests.count
+NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared,
+                                userInfo: ["id": "app-only", "direction": "incoming", "state": "finished", "urls": [photo, video]])
+check(events.last?["state"] as? String == "finished")
+check(events.last?["urls"] as? [String] == [photo, video].map(\.absoluteString))
+check(AirQuickPhotos.requests.count == requestsBeforeAppSave)
+check((try? Data(contentsOf: photo)) == Data("original photo".utf8))
+check((try? Data(contentsOf: video)) == Data("original video".utf8))
+command(["action": "setMediaSaveDestination", "mediaSaveDestination": "photos"])
+NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared,
+                                userInfo: ["id": "photos-only", "direction": "incoming", "state": "finished", "urls": [photo, video]])
+check(events.last?["state"] as? String == "saving")
+check(events.last?["thumbnail"] as? String == AirQuickThumbnails.preview)
+// Changing the destination applies to the next completed transfer, not an active Photos transaction.
+command(["action": "setMediaSaveDestination", "mediaSaveDestination": "app"])
+AirQuickPhotos.completions.removeFirst()(AirQuickPhotoSaveResult(savedCount: 2, failedCount: 0, error: "", removedURLs: [photo, video]))
+check(events.last?["state"] as? String == "finished")
+check((events.last?["urls"] as? [String])?.isEmpty == true)
+check(events.last?["photoSavedCount"] as? Int == 2)
+transport.command(json: #"{"action":"stopDiscovery"}"#)
+check(AQNearbyBridge.shared.discoveries == 0)
+NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared, userInfo: ["id": "tx", "direction": "outgoing", "state": "failed", "error": "sensitive path"])
+check(events.last?["error"] as? String == "transfer_failed")
+let outside = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+try Data("test".utf8).write(to: outside)
+defer { try? FileManager.default.removeItem(at: outside) }
+let invalidFile: [String: Any] = ["action": "send", "id": "outside", "deviceId": "peer", "urls": [outside.absoluteString]]
+let invalidJSON = String(data: try JSONSerialization.data(withJSONObject: invalidFile), encoding: .utf8)!
+transport.command(json: invalidJSON)
+check(events.last?["type"] as? String == "transfer")
+check(events.last?["state"] as? String == "failed")
+check(events.last?["id"] as? String == "outside")
+check(events.last?["error"] as? String == "invalid_file")
+print("AirQuickTransport tests passed")
+let testRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+defer { try? FileManager.default.removeItem(at: testRoot) }
+let received = testRoot.appendingPathComponent("Received", isDirectory: true)
+let first = try AirQuickDownloads.makeDestination(root: received)
+let second = try AirQuickDownloads.makeDestination(root: received)
+let empty = try AirQuickDownloads.makeDestination(root: received)
+check(first != second && second != empty && first != empty)
+let firstFile = first.appendingPathComponent("Shared Text.txt")
+let secondFile = second.appendingPathComponent("Shared Text.txt")
+try Data("one".utf8).write(to: firstFile)
+try Data("two".utf8).write(to: secondFile)
+try Data("hidden".utf8).write(to: first.appendingPathComponent(".hidden"))
+let external = testRoot.appendingPathComponent("external", isDirectory: true)
+try FileManager.default.createDirectory(at: external, withIntermediateDirectories: true)
+try Data("secret".utf8).write(to: external.appendingPathComponent("secret.txt"))
+try FileManager.default.createSymbolicLink(at: received.appendingPathComponent("outside"), withDestinationURL: external)
+let files = try AirQuickDownloads.files(root: received)
+check(files.count == 2)
+check(files.allSatisfy { $0["name"] as? String == "Shared Text.txt" })
+let parents = files.compactMap { ($0["url"] as? String).flatMap(URL.init(string:))?.deletingLastPathComponent().lastPathComponent }
+check(Set(parents) == Set([first.lastPathComponent, second.lastPathComponent]))
+check(files.allSatisfy { $0["size"] as? Int == 3 })
+let absentFiles = try AirQuickDownloads.files(root: testRoot.appendingPathComponent("absent"))
+check(absentFiles.isEmpty)
+print("AirQuickDownloads tests passed")
+
+// Late progress and duplicate completion cannot restart a transfer during preview work.
+AirQuickThumbnails.deferCompletion = true
+let delayedInfo: [AnyHashable: Any] = ["id": "preview-pending", "direction": "incoming", "state": "finished", "urls": [photo]]
+let beforePreview = events.count
+let beforeSave = AirQuickPhotos.requests.count
+NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared, userInfo: delayedInfo)
+NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared, userInfo: delayedInfo)
+NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared, userInfo: ["id": "preview-pending", "direction": "incoming", "state": "failed"])
+check(events.count == beforePreview)
+check(AirQuickThumbnails.completions.count == 1)
+check(AirQuickPhotos.requests.count == beforeSave)
+command(["action": "cancel", "id": "preview-pending", "direction": "incoming"])
+check(AQNearbyBridge.shared.cancelledTransfers.isEmpty)
+command(["action": "setMediaSaveDestination", "mediaSaveDestination": "photos"])
+AirQuickThumbnails.completions.removeFirst()("delayed-preview")
+check(events.last?["state"] as? String == "finished")
+check(events.last?["thumbnail"] as? String == "delayed-preview")
+check(AirQuickPhotos.requests.count == beforeSave)
+print("Thumbnail event ordering tests passed")
+
+// Only foreground Send / Accept creates a lease; idle background discovery is not a transfer.
+AirQuickThumbnails.deferCompletion = false
+let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+let receiveRoot = documents.appendingPathComponent("Received", isDirectory: true)
+let rootExisted = FileManager.default.fileExists(atPath: receiveRoot.path)
+defer {
+    for destination in AQNearbyBridge.shared.destinations { try? FileManager.default.removeItem(at: destination) }
+    if !rootExisted, (try? FileManager.default.contentsOfDirectory(atPath: receiveRoot.path).isEmpty) == true {
+        try? FileManager.default.removeItem(at: receiveRoot)
+    }
+}
+func transferEvent(_ id: String, _ direction: String, _ state: String, _ extra: [String: Any] = [:]) {
+    let fields: [String: Any] = ["id": id, "direction": direction, "state": state]
+    NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared,
+                                    userInfo: fields.merging(extra) { _, value in value })
+}
+command(["action": "startReceiving"])
+command(["action": "startDiscovery"])
+let idleBegins = background.begins
+transport.setSuspended(true)
+check(!background.isRunning && background.begins == idleBegins)
+check(AQNearbyBridge.shared.receivers == 0 && AQNearbyBridge.shared.discoveries == 0)
+transport.setSuspended(false)
+transferEvent("bg-receive", "incoming", "consent")
+command(["action": "respond", "id": "bg-receive", "accept": true])
+check(background.isRunning && background.begins == idleBegins + 1)
+transport.setSuspended(true)
+check(AQNearbyBridge.shared.receivers == 1 && AQNearbyBridge.shared.discoveries == 0)
+transferEvent("bg-receive", "incoming", "receiving", ["progress": 0.5])
+check(background.progress == 0.5)
+let beforeUnapproved = events.count
+transferEvent("unapproved-background", "incoming", "consent")
+check(events.count == beforeUnapproved)
+check(AQNearbyBridge.shared.responses.last?.0 == "unapproved-background" && AQNearbyBridge.shared.responses.last?.1 == false)
+transferEvent("bg-receive", "incoming", "finished", ["urls": [photo]])
+check(background.isRunning && events.last?["state"] as? String == "saving")
+check(AQNearbyBridge.shared.receivers == 0)
+AirQuickPhotos.completions.removeFirst()(AirQuickPhotoSaveResult(savedCount: 1, failedCount: 0, error: ""))
+check(!background.isRunning && background.completions.last == true)
+check(events.contains { $0["id"] as? String == "bg-receive" && $0["state"] as? String == "finished" })
+transport.setSuspended(false)
+
+command(["action": "send", "id": "bg-send", "deviceId": "peer", "text": "background"])
+check(background.isRunning)
+transport.setSuspended(true)
+transferEvent("bg-send", "outgoing", "sending", ["progress": 0.75])
+check(background.progress == 0.75)
+background.onExpiration?()
+check(!background.isRunning && background.completions.last == false)
+check(AQNearbyBridge.shared.cancelledOutgoing.contains("bg-send"))
+check(events.contains { $0["id"] as? String == "bg-send" && $0["error"] as? String == "background_expired" })
+let afterExpiry = events.count
+transferEvent("bg-send", "outgoing", "sending", ["progress": 0.9])
+transferEvent("bg-send", "outgoing", "finished")
+check(events.count == afterExpiry)
+transport.setSuspended(false)
+let sendsAfterExpiry = AQNearbyBridge.shared.sentTexts.count
+let leasesAfterExpiry = background.begins
+command(["action": "send", "id": "bg-send", "deviceId": "peer", "text": "stale retry"])
+check(events.last?["error"] as? String == "invalid_send")
+check(AQNearbyBridge.shared.sentTexts.count == sendsAfterExpiry && background.begins == leasesAfterExpiry)
+command(["action": "send", "id": "fresh-retry", "deviceId": "peer", "text": "retry"])
+check(background.isRunning && AQNearbyBridge.shared.sentTexts.count == sendsAfterExpiry + 1)
+transferEvent("fresh-retry", "outgoing", "finished")
+check(!background.isRunning && background.completions.last == true)
+
+command(["action": "send", "id": "send-terminal-queued", "deviceId": "peer", "text": "finished before expiry"])
+AQNearbyBridge.shared.outgoingCancellationAccepted = false
+transport.setSuspended(true)
+background.onExpiration?()
+transferEvent("send-terminal-queued", "outgoing", "finished")
+check(events.last?["id"] as? String == "send-terminal-queued" && events.last?["state"] as? String == "finished")
+AQNearbyBridge.shared.outgoingCancellationAccepted = true
+transport.setSuspended(false)
+
+transferEvent("expired-receive", "incoming", "consent")
+command(["action": "respond", "id": "expired-receive", "accept": true])
+transport.setSuspended(true)
+background.onExpiration?()
+check(AQNearbyBridge.shared.cancelledTransfers.contains("expired-receive"))
+check(AQNearbyBridge.shared.receivers == 0 && !background.isRunning)
+let beforeExpiredProgress = events.count
+transferEvent("expired-receive", "incoming", "receiving", ["progress": 0.9])
+check(events.count == beforeExpiredProgress)
+transferEvent("expired-receive", "incoming", "cancelled")
+check(events.last?["id"] as? String == "expired-receive" && events.last?["error"] as? String == "background_expired")
+let afterIncomingExpiry = events.count
+transferEvent("expired-receive", "incoming", "finished", ["urls": [photo]])
+check(events.count == afterIncomingExpiry)
+transport.setSuspended(false)
+
+// Core publication can reject cancellation and finish after expiry; do not tombstone that successful receive.
+transferEvent("publication-wins", "incoming", "consent")
+command(["action": "respond", "id": "publication-wins", "accept": true])
+transport.setSuspended(true)
+background.onExpiration?()
+check(!events.contains { $0["id"] as? String == "publication-wins" && $0["state"] as? String == "failed" })
+transferEvent("publication-wins", "incoming", "finished", ["urls": [photo]])
+check(events.last?["id"] as? String == "publication-wins" && events.last?["state"] as? String == "saving")
+AirQuickPhotos.completions.removeFirst()(AirQuickPhotoSaveResult(savedCount: 1, failedCount: 0, error: ""))
+check(events.last?["id"] as? String == "publication-wins" && events.last?["state"] as? String == "finished")
+check(events.last?["photoSavedCount"] as? Int == 1)
+transport.setSuspended(false)
+transferEvent("save-after-expiry", "incoming", "consent")
+command(["action": "respond", "id": "save-after-expiry", "accept": true])
+transport.setSuspended(true)
+transferEvent("save-after-expiry", "incoming", "finished", ["urls": [photo]])
+check(events.last?["state"] as? String == "saving" && background.isRunning)
+background.onExpiration?()
+check(!AQNearbyBridge.shared.cancelledTransfers.contains("save-after-expiry"))
+AirQuickPhotos.completions.removeFirst()(AirQuickPhotoSaveResult(savedCount: 0, failedCount: 1, error: "photo_save_failed"))
+check(events.last?["id"] as? String == "save-after-expiry" && events.last?["state"] as? String == "finished")
+check((try? Data(contentsOf: photo)) == Data("original photo".utf8))
+transport.setSuspended(false)
+
+// If both background APIs are unavailable, foreground work still runs and stops at background entry.
+background.available = false
+command(["action": "send", "id": "no-background-time", "deviceId": "peer", "text": "foreground"])
+check(!background.isRunning)
+transport.setSuspended(true)
+check(AQNearbyBridge.shared.cancelledOutgoing.contains("no-background-time"))
+transport.setSuspended(false)
+background.available = true
+command(["action": "stopReceiving"])
+command(["action": "stopDiscovery"])
+check(AQNearbyBridge.shared.receivers == 0 && AQNearbyBridge.shared.discoveries == 0)
+print("Background transfer lifecycle tests passed")
+
+let legacySuite = "AirQuickLegacyTests.\(UUID().uuidString)"
+let migratedSuite = "AirQuickMigratedTests.\(UUID().uuidString)"
+let legacyDefaults = UserDefaults(suiteName: legacySuite)!
+let migratedDefaults = UserDefaults(suiteName: migratedSuite)!
+defer {
+    legacyDefaults.removePersistentDomain(forName: legacySuite)
+    migratedDefaults.removePersistentDomain(forName: migratedSuite)
+}
+legacyDefaults.set("Legacy iPhone", forKey: AQAppDeviceNameDefaultsKey)
+legacyDefaults.set("app", forKey: AQAppMediaSaveDestinationDefaultsKey)
+AQMigrateAppDefaults(from: legacyDefaults, to: migratedDefaults)
+check(migratedDefaults.string(forKey: AQAppDeviceNameDefaultsKey) == "Legacy iPhone")
+check(migratedDefaults.string(forKey: AQAppMediaSaveDestinationDefaultsKey) == "app")
+migratedDefaults.set("Updated iPhone", forKey: AQAppDeviceNameDefaultsKey)
+AQMigrateAppDefaults(from: legacyDefaults, to: migratedDefaults)
+check(migratedDefaults.string(forKey: AQAppDeviceNameDefaultsKey) == "Updated iPhone")
+print("App group defaults migration tests passed")

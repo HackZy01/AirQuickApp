@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+if [ ! -d AirQuickCore/Sources/AirQuickCore ]; then
+  echo 'AirQuickCore submodule is missing; run: git submodule update --init --recursive' >&2
+  exit 1
+fi
+export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 21 2>/dev/null || printf %s "/Applications/Android Studio.app/Contents/jbr/Contents/Home")}"
+./gradlew :shared:jvmTest
+./AirQuickCore/scripts/prepare-nearby-sdk.sh --auto
+./scripts/prepare-nearby-app.sh --auto
+python3 tests/test-p2p-build-audit.py
+python3 tests/test-prepare-nearby-app.py
+python3 tests/test-hybrid-sdk.py
+python3 tests/test-ble-discovery.py
+python3 tests/test-lan-cache-wait.py
+bash tests/test-logs.sh
+bash tests/test-hotspot.sh
+bash tests/test-transport.sh
+bash tests/test-selection.sh
+bash tests/test-thumbnails.sh
+clang++ -std=c++17 -pthread tests/test-ble-peer-gate.cc -o /tmp/aq-test-gate && /tmp/aq-test-gate
