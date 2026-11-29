@@ -238,6 +238,8 @@ DESTINATION='generic/platform=iOS' ./scripts/build.sh \
 - [AirQuickTweak](https://github.com/yyyywaiwai/AirQuickTweak) — 同じ通信コアを純正 AirDrop UI に組み込む、脱獄環境向け tweak。
 - [AirQuick-research](https://github.com/yyyywaiwai/AirQuick-research) — 調査メモと実機検証の記録。
 
-## 依存コードのライセンス
+## ライセンス
 
-アプリ内の「設定」→「ライセンス」に依存ライブラリの通知を表示しています。通信コアについては [THIRD_PARTY_NOTICES.md](https://github.com/yyyywaiwai/AirQuickCore/blob/main/THIRD_PARTY_NOTICES.md) を参照してください。Quick Share と AirDrop はそれぞれの所有者の商標であり、このプロジェクトは Google および Apple とは無関係です。
+AirQuickApp の独自部分には [GNU Affero General Public License v3.0（AGPL-3.0-only）](LICENSE) が適用されます。第三者のコードや素材には、それぞれのライセンスが適用されます。
+
+アプリ内の「設定」→「ライセンス」で、AirQuick のライセンス本文と依存ライブラリの通知を読めます。通信コアについては [THIRD_PARTY_NOTICES.md](https://github.com/yyyywaiwai/AirQuickCore/blob/main/THIRD_PARTY_NOTICES.md) を参照してください。Quick Share と AirDrop はそれぞれの所有者の商標であり、このプロジェクトは Google および Apple とは無関係です。

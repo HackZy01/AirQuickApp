@@ -1,6 +1,7 @@
 package com.yyyywaiwai.airquick
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.produceState
 import com.yyyywaiwai.airquick.resources.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -828,6 +829,8 @@ For more information, please refer to <http://unlicense.org/>"""
 
 @Composable
 fun licenseNotices(): List<LicenseNotice> = listOf(
+    LicenseNotice("AirQuick", "GNU Affero General Public License v3.0 (AGPL-3.0-only)",
+        produceState("") { value = Res.readBytes("files/LICENSE").decodeToString() }.value),
     LicenseNotice("Compose Multiplatform / Material 3", "Apache License 2.0", apache2Text),
     LicenseNotice("AndroidX / JetBrains AndroidX", "Apache License 2.0", stringResource(Res.string.androidx_notice) + apache2Text),
     LicenseNotice("Kotlin / Kotlin Native runtime", "Apache License 2.0", apache2Text),

@@ -238,6 +238,8 @@ DESTINATION='generic/platform=iOS' ./scripts/build.sh \
 - [AirQuickTweak](https://github.com/yyyywaiwai/AirQuickTweak) — the same transport inside the stock AirDrop UI for jailbroken iOS.
 - [AirQuick-research](https://github.com/yyyywaiwai/AirQuick-research) — research notes and device validation reports.
 
-## Third-party notices
+## License
 
-The in-app Settings → Licenses screen lists the dependency notices, and [THIRD_PARTY_NOTICES.md](https://github.com/yyyywaiwai/AirQuickCore/blob/main/THIRD_PARTY_NOTICES.md) covers the transport core. Quick Share and AirDrop are trademarks of their respective owners; this project is not affiliated with Google or Apple.
+Original work in AirQuickApp is licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0-only)](LICENSE). Third-party code and assets retain their respective licenses.
+
+The in-app Settings → Licenses screen shows the AirQuick project license and the dependency notices, and [THIRD_PARTY_NOTICES.md](https://github.com/yyyywaiwai/AirQuickCore/blob/main/THIRD_PARTY_NOTICES.md) covers the transport core. Quick Share and AirDrop are trademarks of their respective owners; this project is not affiliated with Google or Apple.
