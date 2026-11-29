@@ -7,6 +7,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
@@ -107,19 +109,21 @@ fun AirQuickApp(bridge: AppBridge) {
                 else Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                         Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            AnimatedVisibility(visible = page != "main", enter = aqFadeScaleIn(), exit = aqFadeScaleOut()) {
+                            AnimatedVisibility(
+                                visible = page != "main",
+                                enter = expandHorizontally(aqSpatial(), expandFrom = Alignment.End) + fadeIn(aqEffects()),
+                                exit = shrinkHorizontally(aqSpatial(), shrinkTowards = Alignment.End) + fadeOut(aqEffects()),
+                            ) {
                                 IconButton(onClick = {
                                     page = if (page == "licenses") "settings" else "main"
-                                }, modifier = Modifier.size(40.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)) { QIcon("back", stringResource(Res.string.back)) }
+                                }, modifier = Modifier.padding(end = 20.dp).size(40.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)) { QIcon("back", stringResource(Res.string.back)) }
                             }
-                            val titlePadding by animateDpAsState(if (page == "main") 0.dp else 20.dp, aqSpatial())
                             Crossfade(
                                 targetState = when (page) { "downloads" -> stringResource(Res.string.downloads); "settings" -> stringResource(Res.string.settings); "licenses" -> stringResource(Res.string.licenses); else -> "AirQuickApp" },
                                 modifier = Modifier.weight(1f),
                                 animationSpec = aqEffects(),
                             ) { title ->
-                                // The spring can overshoot zero, but padding must stay non-negative.
-                                Text(title, Modifier.padding(start = titlePadding.coerceAtLeast(0.dp)), fontSize = 23.sp, fontWeight = FontWeight.Medium,
+                                Text(title, fontSize = 23.sp, fontWeight = FontWeight.Medium,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             IconButton(onClick = { help = true }) { QIcon("help", stringResource(Res.string.help)) }
