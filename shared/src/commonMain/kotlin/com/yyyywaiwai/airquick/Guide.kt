@@ -12,9 +12,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,18 +65,20 @@ private fun DiagramDeviceNode(icon: String, label: String) {
 private fun DiagramConnectorLine(number: Int, lineColor: Color, dashed: Boolean = false) {
     Box(Modifier.fillMaxWidth().height(18.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            drawLine(
-                color = lineColor,
-                start = Offset(0f, size.height / 2f),
-                end = Offset(size.width, size.height / 2f),
-                strokeWidth = 2.dp.toPx(),
-                cap = StrokeCap.Round,
-                pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())) else null,
-            )
+            val halfGap = 13.dp.toPx()
+            // Leave the parent background visible while keeping the dash pattern continuous.
+            clipRect(left = center.x - halfGap, right = center.x + halfGap, clipOp = ClipOp.Difference) {
+                drawLine(
+                    color = lineColor,
+                    start = Offset(0f, center.y),
+                    end = Offset(size.width, center.y),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())) else null,
+                )
+            }
         }
-        Box(Modifier.size(26.dp).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
-            GuideNumberBadge(number)
-        }
+        GuideNumberBadge(number)
     }
 }
 
@@ -88,7 +93,9 @@ private fun DiagramLegendLine(number: Int, label: String) {
 @Composable
 private fun GuideNumberBadge(number: Int) {
     Box(Modifier.size(18.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
-        Text("$number", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        // Use the digit's own line metrics, not the surrounding body text's line height.
+        Text("$number", style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onPrimaryContainer)
     }
 }
 
@@ -142,6 +149,8 @@ internal fun OnboardingScreen(deviceType: Int, onDone: () -> Unit) {
                     }
                     GuideCard(Modifier.padding(top = 16.dp)) {
                         GuideCardTitle(stringResource(Res.string.guide_connect))
+                        Text(stringResource(Res.string.guide_android_visibility), Modifier.padding(top = 12.dp),
+                            fontSize = 14.sp, lineHeight = 20.sp)
                         Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             NumberedLine(1, stringResource(Res.string.guide_connect_1))
                             NumberedLine(2, stringResource(Res.string.guide_connect_2))
@@ -182,6 +191,7 @@ internal fun HelpContent(deviceType: Int, modifier: Modifier = Modifier) {
         }
         HelpSection(stringResource(Res.string.help_requirements)) {
             BulletLine(stringResource(Res.string.help_req_1))
+            BulletLine(stringResource(Res.string.guide_android_visibility))
             BulletLine(stringResource(Res.string.help_req_2))
             BulletLine(stringResource(Res.string.help_req_3))
             BulletLine(stringResource(Res.string.help_req_4))

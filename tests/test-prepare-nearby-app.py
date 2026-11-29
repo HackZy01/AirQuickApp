@@ -69,6 +69,7 @@ cp -R "$AQ_NEARBY_SOURCE" "$root/.build/nearby-sdk-product"
                 fromfile='a/' + path, tofile='b/' + path))
         (app / name).write_text(''.join(chunks))
     make_patch('peer-recovered.patch', old[3:7])
+    make_patch('ble-peripheral-lifecycle.patch', [old[9]])
     def fake_script(name, paths):
         (app / name).write_text(f"""from pathlib import Path
 import sys
@@ -104,6 +105,7 @@ for name in {paths!r}:
     def verify_current():
         assert (target / hotspot).read_text() == 'stub'
         assert (target / gate).read_text() == 'peer gate'
+        assert (target / old[9]).read_text().endswith('ble-peripheral-lifecycle.patch\n')
         assert (target / params).read_text().endswith('patch-network.py\n')
         assert (target / pcp).read_text().endswith('patch-ble-discovery.py\n')
         assert (target / wait_discoverer).read_text().endswith('patch-lan-cache-wait.py\n')

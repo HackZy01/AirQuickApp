@@ -97,6 +97,7 @@
     <string name="guide_how_2">If both devices are on the same Wi-Fi network (LAN), files are sent over that network.</string>
     <string name="guide_how_3">If they can’t reach each other over the LAN, the app joins a temporary transfer Wi-Fi network created by the Android device and sends the files over it.</string>
     <string name="guide_connect">How to connect</string>
+    <string name="guide_android_visibility">To send from AirQuickApp to Android, set Quick Share visibility on the Android device to “Everyone for 10 minutes.”</string>
     <string name="guide_connect_1">Turn on Bluetooth and Wi-Fi on both devices, and allow this app to use Bluetooth and the local network.</string>
     <string name="guide_connect_2">To receive, keep the Receive tab open and choose this device in Quick Share on the Android device. To send, choose files in the Send tab, open Quick Share on the Android device, then choose it from the list here.</string>
     <string name="guide_connect_3">Check that both devices show the same confirmation code, then accept on the receiving device.</string>

@@ -97,6 +97,7 @@
     <string name="guide_how_2">如果两台设备位于同一 Wi-Fi 网络（局域网），文件会通过该网络发送。</string>
     <string name="guide_how_3">如果无法通过局域网互相通信，应用会加入 Android 设备创建的临时传输专用 Wi-Fi 网络，并通过它发送文件。</string>
     <string name="guide_connect">如何连接</string>
+    <string name="guide_android_visibility">从 AirQuickApp 向 Android 设备发送内容时，请将 Android 设备上“快速分享”的公开范围设为“所有人（10 分钟内）”。</string>
     <string name="guide_connect_1">在两台设备上开启蓝牙和 Wi-Fi，并允许此应用使用蓝牙和本地网络。</string>
     <string name="guide_connect_2">接收时，请保持“接收”标签页打开，并在 Android 设备的 Quick Share 中选择本设备。发送时，请在“发送”标签页中选择文件，在 Android 设备上打开 Quick Share，然后在此处的列表中选择该设备。</string>
     <string name="guide_connect_3">确认两台设备上显示相同的验证码，然后在接收设备上接受。</string>

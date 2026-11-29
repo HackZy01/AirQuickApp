@@ -1,0 +1,49 @@
+--- a/internal/platform/implementation/apple/ble_medium.mm
++++ b/internal/platform/implementation/apple/ble_medium.mm
+@@ -72,4 +72,15 @@
+ thread_local bool aq_advertisement_probe = false;
+ const char aq_probe_owner_key = 0;
++
++// The socket peripheral manager delivers CoreBluetooth callbacks on the main queue.
++void SetSocketPeripheralManagerStarted(GNSPeripheralManager *manager, bool started) {
++  dispatch_async(dispatch_get_main_queue(), ^{
++    if (started) {
++      [manager start];
++    } else {
++      [manager stop];
++    }
++  });
++}
+ }
+ extern "C" void AQSetAdvertisementProbe(bool active) { aq_advertisement_probe = active; }
+@@ -97,5 +108,5 @@
+   __block api::ble::BleMedium::AdvertisingCallback blockCallback = std::move(callback);
+ 
+-  [socketPeripheralManager_ start];
++  SetSocketPeripheralManagerStarted(socketPeripheralManager_, true);
+ 
+   [medium_ startAdvertisingData:serviceData
+@@ -639,9 +650,9 @@
+                                 dispatch_semaphore_signal(semaphore);
+                               }];
+-  [socketPeripheralManager_ start];
++  SetSocketPeripheralManagerStarted(socketPeripheralManager_, true);
+   dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, kApiTimeoutInSeconds * NSEC_PER_SEC);
+   if (dispatch_semaphore_wait(semaphore, timeout) != 0) {
+     GNCLoggerError(@"OpenServerSocket operation timed out.");
+-    [socketPeripheralManager_ stop];
++    SetSocketPeripheralManagerStarted(socketPeripheralManager_, false);
+     return nullptr;
+   }
+@@ -714,9 +725,9 @@
+                                 dispatch_semaphore_signal(semaphore);
+                               }];
+-  [socketPeripheralManager_ start];
++  SetSocketPeripheralManagerStarted(socketPeripheralManager_, true);
+   dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, kApiTimeoutInSeconds * NSEC_PER_SEC);
+   if (dispatch_semaphore_wait(semaphore, timeout) != 0) {
+     GNCLoggerError(@"OpenServerSocket operation timed out.");
+-    [socketPeripheralManager_ stop];
++    SetSocketPeripheralManagerStarted(socketPeripheralManager_, false);
+     return nullptr;
+   }

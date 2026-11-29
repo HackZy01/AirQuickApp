@@ -31,7 +31,7 @@ struct ComposeScreen: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIViewController, context: Context) {}
 
     final class Coordinator: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDelegate, UIAdaptivePresentationControllerDelegate {
-        let bridge = AppBridge()
+        let bridge = AppBridge(initialDeviceType: AQCurrentDeviceType().rawValue)
         weak var controller: UIViewController?
         private var audioPlayer: AVAudioPlayer?
         private var sounds = SoundEvents()

@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as tmp:
         p = tree / name
         p.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(base / name, p)
-    for name in ('peer-recovered.patch',):
+    for name in ('peer-recovered.patch', 'ble-peripheral-lifecycle.patch'):
         with (app / name).open('rb') as f:
             subprocess.run(['patch', '-s', '-p1'], cwd=tree, stdin=f, check=True)
     for name in ('redact-hotspot.py', 'patch-ble-discovery.py', 'patch-lan-cache-wait.py', 'patch-network.py', 'patch-package.py'):
@@ -50,6 +50,10 @@ with tempfile.TemporaryDirectory() as tmp:
     pcp = (tree / files[3]).read_text()
     assert 'AQArmBlePeerReadyGate();' in pcp
     assert 'owned_endpoint->medium == Medium::BLE' in pcp
+    ble = (tree / files[5]).read_text()
+    assert '[socketPeripheralManager_ start]' not in ble and '[socketPeripheralManager_ stop]' not in ble
+    assert ble.count('SetSocketPeripheralManagerStarted(socketPeripheralManager_, true);') == 3
+    assert ble.count('SetSocketPeripheralManagerStarted(socketPeripheralManager_, false);') == 2
     wifi = (tree / files[8]).read_text()
     bwu = (tree / files[9]).read_text()
     for unsafe in ('ConnectWifiHotspot SSID:', 'Successfully connected to %@', 'Failed to connect to %@', 'DisconnectWifiHotspot SSID:'):

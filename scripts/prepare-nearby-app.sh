@@ -121,6 +121,7 @@ AQ_NEARBY_SOURCE="${AQ_NEARBY_SOURCE:-$CORE/.build/nearby-p2p-prototype/nearby}"
 TREE="$TMP/root/.build/nearby-sdk-product"
 cp "$APP/GNCHotspotMedium.m" "$TREE/$HOTSPOT"
 (cd "$TREE" && patch -s -p1 < "$APP/peer-recovered.patch")
+(cd "$TREE" && patch -s -p1 < "$APP/ble-peripheral-lifecycle.patch")
 cp "$APP/aq_ble_peer_ready_gate.h" "$TREE/$PEER_GATE"
 python3 "$APP/redact-hotspot.py" "$TREE"
 python3 "$APP/patch-ble-discovery.py" "$TREE"

@@ -118,7 +118,8 @@ fun AirQuickApp(bridge: AppBridge) {
                                 modifier = Modifier.weight(1f),
                                 animationSpec = aqEffects(),
                             ) { title ->
-                                Text(title, Modifier.padding(start = titlePadding), fontSize = 23.sp, fontWeight = FontWeight.Medium,
+                                // The spring can overshoot zero, but padding must stay non-negative.
+                                Text(title, Modifier.padding(start = titlePadding.coerceAtLeast(0.dp)), fontSize = 23.sp, fontWeight = FontWeight.Medium,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             IconButton(onClick = { help = true }) { QIcon("help", stringResource(Res.string.help)) }

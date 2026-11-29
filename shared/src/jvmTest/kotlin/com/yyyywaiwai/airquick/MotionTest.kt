@@ -69,6 +69,25 @@ class MotionTest {
         }
     }
 
+    @Test fun backFromSettingsAndDownloadsReturnsToHome() {
+        Locale.setDefault(Locale.forLanguageTag("en"))
+        for ((page, pageContent) in listOf("Settings" to "Device name", "Downloads" to "No files saved in the app")) {
+            Harness().use { h ->
+                h.render()
+                h.tap("More options")
+                h.render()
+                h.tap(page)
+                h.settle()
+                assertTrue(h.has(pageContent))
+                h.tap("Back")
+                h.settle()
+                assertTrue(h.has("Receive from nearby devices"))
+                assertFalse(h.has("Back"))
+                assertFalse(h.has(pageContent))
+            }
+        }
+    }
+
     @Test fun reduceMotionSkipsMovement() {
         Locale.setDefault(Locale.forLanguageTag("en"))
         Harness(reduceMotion = true).use { h ->

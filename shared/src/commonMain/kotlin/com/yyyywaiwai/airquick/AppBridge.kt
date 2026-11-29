@@ -32,12 +32,12 @@ data class Transfer(
     val terminal get() = state in setOf("finished", "failed", "cancelled")
 }
 
-class AppBridge {
+class AppBridge(initialDeviceType: Int = 0) {
     private val terminalIds = linkedSetOf<String>()
     var onCommand: ((String) -> Unit)? = null
     var deviceName by mutableStateOf("AirQuickApp")
         private set
-    var deviceType by mutableStateOf(0)
+    var deviceType by mutableStateOf(initialDeviceType)
         private set
     var mediaSaveDestination by mutableStateOf("photos")
         private set

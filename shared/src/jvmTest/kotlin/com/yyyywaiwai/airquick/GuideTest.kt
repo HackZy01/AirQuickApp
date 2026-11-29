@@ -22,11 +22,15 @@ class GuideTest {
             "zh-Hans" to listOf("AirQuickApp 的工作原理", "从共享表单发送", "开始使用", "接收", "帮助", "工作原理", "使用条件", "限制", "确定"),
         )) {
             Locale.setDefault(Locale.forLanguageTag(tag))
+            val visibilityLabel = when (tag) {
+                "ja" -> "「すべての人」"
+                "zh-Hans" -> "所有人（10 分钟内）"
+                else -> "Everyone for 10 minutes"
+            }
             for ((width, height) in listOf(375 to 667, 390 to 844, 820 to 1180)) {
-                val bridge = AppBridge()
+                val bridge = AppBridge(initialDeviceType = if (width == 820) 2 else 1)
                 val commands = mutableListOf<String>()
                 bridge.onCommand = { commands += it }
-                bridge.update("""{"type":"status","deviceName":"iPhone","deviceType":1}""")
                 bridge.update("""{"type":"onboarding","show":true}""")
                 val scene = ImageComposeScene(width, height, density = Density(1f)) { AirQuickApp(bridge) }
                 try {
@@ -34,6 +38,9 @@ class GuideTest {
                     fun render() { frame += 1_000_000_000L; scene.render(frame) }
                     fun nodes() = scene.semanticsOwners.flatMap { it.rootSemanticsNode.allNodes() }
                     fun has(label: String) = nodes().any { label in it.labels() }
+                    fun hasVisibilityRequirement() = nodes().any { node ->
+                        node.labels().any { visibilityLabel in it }
+                    }
                     fun insideWindow(label: String): Boolean {
                         val bounds = nodes().first { label in it.labels() }.boundsInWindow
                         return bounds.left >= 0 && bounds.top >= 0 && bounds.right <= width && bounds.bottom <= height
@@ -52,6 +59,7 @@ class GuideTest {
                     render()
                     assertTrue(has(labels[0]), "$tag ${width}dp: onboarding title")
                     assertTrue(has(labels[1]), "$tag ${width}dp: share-sheet section")
+                    assertTrue(hasVisibilityRequirement(), "$tag ${width}dp: onboarding visibility requirement")
                     assertFalse(has(labels[3]), "$tag ${width}dp: home must not be composed")
                     assertTrue(commands.isEmpty(), "$tag ${width}dp: transport must not start during onboarding")
                     assertTrue(insideWindow(labels[2]), "$tag ${width}dp: Get started must be visible without scrolling")
@@ -66,6 +74,7 @@ class GuideTest {
                     tap(labels[4])
                     assertTrue(has(labels[5]), "$tag ${width}dp: help how-it-works section")
                     assertTrue(has(labels[6]), "$tag ${width}dp: help requirements section")
+                    assertTrue(hasVisibilityRequirement(), "$tag ${width}dp: help visibility requirement")
                     assertTrue(has(labels[7]), "$tag ${width}dp: help limitations section")
                     if (tag == "ja" && width == 375) {
                         val legendHeight = nodes().first { "Bluetooth で探す" in it.labels() }.boundsInWindow.height

@@ -7,7 +7,7 @@ import os
 private let shareLog = OSLog(subsystem: "com.yyyywaiwai.AirQuickApp", category: "share-extension")
 
 final class ShareViewController: UIViewController, UIAdaptivePresentationControllerDelegate {
-    private let bridge = AppBridge()
+    private let bridge = AppBridge(initialDeviceType: AQCurrentDeviceType().rawValue)
     private var composeController: UIViewController?
     private var audioPlayer: AVAudioPlayer?
     private var sounds = SoundEvents()

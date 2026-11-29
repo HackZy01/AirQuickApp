@@ -97,6 +97,7 @@
     <string name="guide_how_2">両方のデバイスが同じ Wi-Fi ネットワーク（LAN）にあるときは、そのネットワークでファイルを送ります。</string>
     <string name="guide_how_3">LAN 経由で通信できないときは、Android デバイスが作る一時的な転送用 Wi-Fi に接続し、そこでファイルを送ります。</string>
     <string name="guide_connect">接続方法</string>
+    <string name="guide_android_visibility">AirQuickApp から Android に送信するには、Android 側の Quick Share の公開範囲を「すべての人」に設定する必要があります。「すべてのユーザーに対し 10 分間」と表示される場合もあります。</string>
     <string name="guide_connect_1">両方のデバイスで Bluetooth と Wi-Fi をオンにし、このアプリに Bluetooth とローカルネットワークへのアクセスを許可してください。</string>
     <string name="guide_connect_2">受信するときは「受信」タブを開いたままにして、Android デバイスの Quick Share でこのデバイスを選んでください。送信するときは「送信」タブでファイルを選び、Android デバイス側で Quick Share を開いてから、このアプリの一覧で相手のデバイスを選んでください。</string>
     <string name="guide_connect_3">両方のデバイスに同じ確認コードが表示されることを確認し、受信側のデバイスで承認してください。</string>
