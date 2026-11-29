@@ -17,6 +17,7 @@ public final class AirQuickTransport {
     private let bridge = AQNearbyBridge.shared
     private let defaults: UserDefaults
     private let background: AirQuickBackgroundExecuting
+    private let downloadsRootOverride: URL?
     private var mediaSaveDestination: String {
         defaults.string(forKey: "AirQuickApp.mediaSaveDestination") == "app" ? "app" : "photos"
     }
@@ -31,6 +32,7 @@ public final class AirQuickTransport {
     private var photoSaves = Set<String>()
     private var completedIncoming = Set<String>()
     private var acceptedIncoming = Set<String>()
+    private var incomingDestinations: [String: URL] = [:]
     private var backgroundTransfers: [String: Double] = [:]
     private var backgroundSucceeded = true
     private var expiredTransfers = Set<String>()
@@ -44,9 +46,12 @@ public final class AirQuickTransport {
         #endif
     }
 
-    init(defaults: UserDefaults = AirQuickTransport.defaultDefaults(), background: AirQuickBackgroundExecuting = AirQuickBackgroundTask.shared) {
+    init(defaults: UserDefaults = AirQuickTransport.defaultDefaults(),
+         background: AirQuickBackgroundExecuting = AirQuickBackgroundTask.shared,
+         downloadsRoot: URL? = nil) {
         self.defaults = defaults
         self.background = background
+        self.downloadsRootOverride = downloadsRoot
         background.onExpiration = { [weak self] in self?.backgroundExpired() }
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: .init("AQDevicesChanged"), object: bridge, queue: .main) { [weak self] note in
@@ -70,6 +75,12 @@ public final class AirQuickTransport {
             self?.setSuspended(false)
         })
         #endif
+    }
+
+    deinit {
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     public func command(json: String) {
@@ -108,6 +119,10 @@ public final class AirQuickTransport {
             status()
         case "listDownloads":
             listDownloads()
+        case "deleteDownload":
+            deleteDownload(command.url)
+        case "deleteAllDownloads":
+            deleteAllDownloads()
         case "send":
             send(command)
         case "respond":
@@ -115,10 +130,10 @@ public final class AirQuickTransport {
                   let accept = command.accept, pendingConsent.remove(id) != nil else { error("invalid_consent"); return }
             if accept && !suspended {
                 do {
-                    let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-                    let root = documents.appendingPathComponent("Received", isDirectory: true)
+                    let root = try downloadsRootURL()
                     let destination = try AirQuickDownloads.makeDestination(root: root)
                     acceptedIncoming.insert(id)
+                    incomingDestinations[id] = destination
                     beginTransfer(id, direction: "incoming")
                     bridge.respond(to: id, accept: true, destination: destination)
                 } catch {
@@ -204,7 +219,11 @@ public final class AirQuickTransport {
             logTransport("AirQuickApp: transfer direction=\(direction) state=\(state)", type: state == "failed" ? .error : .default)
         }
         if ["finished", "failed", "cancelled"].contains(state) {
-            if direction == "incoming" { pendingConsent.remove(id); acceptedIncoming.remove(id) }
+            if direction == "incoming" {
+                pendingConsent.remove(id)
+                acceptedIncoming.remove(id)
+                if state != "finished" { incomingDestinations.removeValue(forKey: id) }
+            }
             if direction == "outgoing" { sending.remove(id) }
         }
         var event = info.reduce(into: [String: Any]()) { result, item in
@@ -229,6 +248,7 @@ public final class AirQuickTransport {
                 #if !AIRQUICK_APP_EXTENSION
                 let media = urls.filter { $0.isFileURL && AirQuickPhotos.isMedia($0) }
                 guard saveToPhotos, !media.isEmpty else {
+                    self.incomingDestinations.removeValue(forKey: id)
                     self.emit(previewEvent)
                     self.finishTransfer(id, direction: direction, success: true)
                     return
@@ -239,6 +259,7 @@ public final class AirQuickTransport {
                 self.emit(savingEvent)
                 AirQuickPhotos.save(media) { [weak self] result in
                     guard let self, self.photoSaves.remove(id) != nil else { return }
+                    self.incomingDestinations.removeValue(forKey: id)
                     var finishedEvent = previewEvent
                     finishedEvent["photoSavedCount"] = result.savedCount
                     finishedEvent["photoFailedCount"] = result.failedCount
@@ -251,6 +272,7 @@ public final class AirQuickTransport {
                 }
                 #else
                 _ = saveToPhotos
+                self.incomingDestinations.removeValue(forKey: id)
                 self.emit(previewEvent)
                 self.finishTransfer(id, direction: direction, success: true)
                 #endif
@@ -349,13 +371,50 @@ public final class AirQuickTransport {
               "receiving": receiverRunning, "discovering": discoveryRunning])
     }
 
+    private func downloadsRootURL() throws -> URL {
+        if let downloadsRootOverride { return downloadsRootOverride }
+        let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        return documents.appendingPathComponent("Received", isDirectory: true)
+    }
+
+    private func activeIncomingDirectoryPaths() -> Set<String> {
+        Set(incomingDestinations.values.map { $0.standardizedFileURL.resolvingSymlinksInPath().path })
+    }
+
     private func listDownloads() {
         do {
-            let documents = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            let root = documents.appendingPathComponent("Received", isDirectory: true)
+            let root = try downloadsRootURL()
             let files = try AirQuickDownloads.files(root: root)
             emit(["type": "history", "files": files])
         } catch { self.error("history_unavailable") }
+    }
+
+    private func deleteDownload(_ rawURL: String?) {
+        guard let rawURL, let url = URL(string: rawURL) else {
+            error("invalid_file")
+            return
+        }
+        do {
+            let root = try downloadsRootURL()
+            try AirQuickDownloads.deleteFile(at: url, root: root, excludingDirectories: activeIncomingDirectoryPaths())
+            listDownloads()
+        } catch AirQuickDownloadsError.invalidURL {
+            error("invalid_file")
+        } catch {
+            listDownloads()
+            self.error("delete_failed")
+        }
+    }
+
+    private func deleteAllDownloads() {
+        do {
+            let root = try downloadsRootURL()
+            try AirQuickDownloads.deleteAll(root: root, excludingDirectories: activeIncomingDirectoryPaths())
+            listDownloads()
+        } catch {
+            listDownloads()
+            self.error("delete_failed")
+        }
     }
 
     private func error(_ code: String) {

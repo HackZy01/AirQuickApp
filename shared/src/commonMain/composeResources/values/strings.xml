@@ -62,9 +62,15 @@
     <string name="receive_failed">Could not receive</string>
     <string name="send_failed">Could not send</string>
     <string name="check_code">Make sure the same confirmation code appears on the other device.</string>
-    <string name="downloads_description">View files saved in the app.</string>
+    <string name="downloads_description">View, share, or delete files saved in the app.</string>
     <string name="no_downloads">No files saved in the app</string>
     <string name="open_share">Open or share</string>
+    <string name="delete">Delete</string>
+    <string name="delete_download">Delete %1$s</string>
+    <string name="delete_all_downloads">Delete all</string>
+    <string name="delete_download_title">Delete file?</string>
+    <string name="delete_download_message">Delete “%1$s” from this app? This can’t be undone.</string>
+    <string name="delete_all_downloads_title">Delete all downloads?</string>
     <string name="device_name">Device name</string>
     <string name="media_destination">Save photos and videos to</string>
     <string name="photo_library">Photo library</string>
@@ -83,6 +89,7 @@
     <string name="error_space">Not enough free space to save the files.</string>
     <string name="error_timeout">The connection timed out. Move the devices closer and try again.</string>
     <string name="error_background_expired">Background time ran out. Open the app and start the transfer again.</string>
+    <string name="error_delete_download">Could not delete the file. Try again.</string>
     <string name="error_generic">Check your connection and permissions, then try again.</string>
     <string name="ok">OK</string>
     <string name="onboarding_title">How AirQuickApp works</string>
@@ -160,5 +167,9 @@
     <plurals name="log_count">
         <item quantity="one">%1$d entry</item>
         <item quantity="other">%1$d entries</item>
+    </plurals>
+    <plurals name="delete_all_downloads_message">
+        <item quantity="one">Delete %1$d file saved in this app? This can’t be undone.</item>
+        <item quantity="other">Delete all %1$d files saved in this app? This can’t be undone.</item>
     </plurals>
 </resources>

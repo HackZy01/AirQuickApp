@@ -24,10 +24,11 @@ class LocalizationTest {
             "zh-Hans-SG" to "设置", "zh-CN" to "设置", "fr-FR" to "Settings", "zh-Hant-TW" to "Settings")) {
             Locale.setDefault(Locale.forLanguageTag(tag))
             assertEquals(expected, composeValue { stringResource(Res.string.settings) }, tag)
-            assertEquals(141, composeValue { Res.allStringResources.values.map { stringResource(it) }.count { it.isNotBlank() } })
+            assertEquals(148, composeValue { Res.allStringResources.values.map { stringResource(it) }.count { it.isNotBlank() } })
             assertTrue(composeValue { errorMessage("unknown") }.isNotBlank())
             assertTrue(composeValue { errorMessage("permission_denied") }.isNotBlank())
             assertEquals(composeValue { stringResource(Res.string.error_background_expired) }, composeValue { errorMessage("background_expired") })
+            assertEquals(composeValue { stringResource(Res.string.error_delete_download) }, composeValue { errorMessage("delete_failed") })
             assertTrue(composeValue { stringResource(Res.string.confirmation_code, "0123") }.contains("0123"))
             for (count in listOf(0, 1, 2, 1024)) {
                 val text = composeValue { pluralStringResource(Res.plurals.file_count, count, count) }

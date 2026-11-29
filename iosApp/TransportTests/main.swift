@@ -2,6 +2,8 @@ import Foundation
 
 func check(_ condition: @autoclosure () -> Bool, line: Int = #line) { precondition(condition(), "line \(line)") }
 check(AirQuickCommand.decode(#"{"action":"respond","id":"id","accept":true}"#)?.accept == true)
+check(AirQuickCommand.decode(#"{"action":"deleteDownload","url":"file:///tmp/a.txt"}"#)?.url == "file:///tmp/a.txt")
+check(AirQuickCommand.decode(#"{"action":"deleteAllDownloads"}"#)?.action == "deleteAllDownloads")
 check(AirQuickCommand.decode(#"{"action":"respond","accept":"true"}"#) == nil)
 check(AirQuickCommand.decode("not json") == nil)
 check(AirQuickCommand.decode(String(repeating: "a", count: 5 * 1024 * 1024 + 1)) == nil)
@@ -215,6 +217,118 @@ check(Set(parents) == Set([first.lastPathComponent, second.lastPathComponent]))
 check(files.allSatisfy { $0["size"] as? Int == 3 })
 let absentFiles = try AirQuickDownloads.files(root: testRoot.appendingPathComponent("absent"))
 check(absentFiles.isEmpty)
+
+// AirQuickDownloads.deleteFile & deleteAll safety and cleanup tests.
+let siblingFile = second.appendingPathComponent("Second.txt")
+try Data("sibling".utf8).write(to: siblingFile)
+let externalFile = external.appendingPathComponent("secret.txt")
+let fileSymlink = second.appendingPathComponent("link.txt")
+try FileManager.default.createSymbolicLink(at: fileSymlink, withDestinationURL: externalFile)
+
+func expectThrows(_ block: () throws -> Void, line: Int = #line) {
+    do {
+        try block()
+        preconditionFailure("Expected throw at line \(line)")
+    } catch {}
+}
+
+// Reject outside paths, non-file URLs, directories, and symlinks without touching targets.
+expectThrows { try AirQuickDownloads.deleteFile(at: externalFile, root: received) }
+expectThrows { try AirQuickDownloads.deleteFile(at: URL(string: "https://example.com/file.txt")!, root: received) }
+expectThrows { try AirQuickDownloads.deleteFile(at: received.appendingPathComponent("outside/secret.txt"), root: received) }
+expectThrows { try AirQuickDownloads.deleteFile(at: fileSymlink, root: received) }
+expectThrows { try AirQuickDownloads.deleteFile(at: second, root: received) }
+check(FileManager.default.fileExists(atPath: externalFile.path))
+check(FileManager.default.fileExists(atPath: fileSymlink.path))
+
+// Reject deleting files in excluded (active transfer) directories.
+let excludedPath = first.standardizedFileURL.resolvingSymlinksInPath().path
+expectThrows { try AirQuickDownloads.deleteFile(at: firstFile, root: received, excludingDirectories: [excludedPath]) }
+check(FileManager.default.fileExists(atPath: firstFile.path))
+
+// Deleting one file in a multi-file directory removes only that file and keeps the directory.
+try AirQuickDownloads.deleteFile(at: secondFile, root: received)
+check(!FileManager.default.fileExists(atPath: secondFile.path))
+check(FileManager.default.fileExists(atPath: siblingFile.path))
+check(FileManager.default.fileExists(atPath: second.path))
+
+// Deleting an already-missing file inside received is a no-op.
+try AirQuickDownloads.deleteFile(at: secondFile, root: received)
+
+// Deleting the sole non-hidden file in first leaves hidden file + dir intact, while a clean single-file dir is pruned.
+let soloDir = try AirQuickDownloads.makeDestination(root: received)
+let soloFile = soloDir.appendingPathComponent("solo.txt")
+try Data("solo".utf8).write(to: soloFile)
+try AirQuickDownloads.deleteFile(at: soloFile, root: received)
+check(!FileManager.default.fileExists(atPath: soloFile.path))
+check(!FileManager.default.fileExists(atPath: soloDir.path))
+
+// deleteAll respects excludingDirectories, deletes remaining regular files, and never touches external symlink targets.
+expectThrows { try AirQuickDownloads.deleteAll(root: received, excludingDirectories: [excludedPath]) }
+check(FileManager.default.fileExists(atPath: firstFile.path))
+check(!FileManager.default.fileExists(atPath: siblingFile.path))
+check(FileManager.default.fileExists(atPath: externalFile.path))
+
+try AirQuickDownloads.deleteAll(root: received)
+let remainingAfterDeleteAll = try AirQuickDownloads.files(root: received)
+check(remainingAfterDeleteAll.isEmpty)
+check(FileManager.default.fileExists(atPath: received.path))
+check(FileManager.default.fileExists(atPath: externalFile.path))
+
+// AirQuickTransport deleteDownload / deleteAllDownloads integration with isolated downloadsRoot.
+do {
+    let transportDownloads = testRoot.appendingPathComponent("TransportReceived", isDirectory: true)
+    let dlBackground = MockBackgroundExecution()
+    let dlTransport = AirQuickTransport(defaults: preferences, background: dlBackground, downloadsRoot: transportDownloads)
+    var dlEvents: [[String: Any]] = []
+    dlTransport.onEvent = { json in
+        guard let data = json.data(using: .utf8), let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { preconditionFailure("Invalid event") }
+        dlEvents.append(event)
+    }
+    func dlCommand(_ fields: [String: Any]) {
+        dlTransport.command(json: String(data: try! JSONSerialization.data(withJSONObject: fields), encoding: .utf8)!)
+    }
+    let td1 = try AirQuickDownloads.makeDestination(root: transportDownloads)
+    let td2 = try AirQuickDownloads.makeDestination(root: transportDownloads)
+    let tf1 = td1.appendingPathComponent("one.txt")
+    let tf2 = td2.appendingPathComponent("two.txt")
+    try Data("1".utf8).write(to: tf1)
+    try Data("2".utf8).write(to: tf2)
+    dlCommand(["action": "listDownloads"])
+    check((dlEvents.last?["files"] as? [[String: Any]])?.count == 2)
+    let listedURLs = (dlEvents.last?["files"] as? [[String: Any]])?.compactMap { $0["url"] as? String } ?? []
+    check(listedURLs.count == 2)
+    let oneURL = listedURLs.first { $0.hasSuffix("one.txt") }!
+    dlCommand(["action": "deleteDownload", "url": externalFile.absoluteString])
+    check(dlEvents.last?["type"] as? String == "error" && dlEvents.last?["code"] as? String == "invalid_file")
+    check(FileManager.default.fileExists(atPath: externalFile.path))
+    dlCommand(["action": "deleteDownload", "url": oneURL])
+    check(dlEvents.last?["type"] as? String == "history")
+    check((dlEvents.last?["files"] as? [[String: Any]])?.count == 1)
+    check(!FileManager.default.fileExists(atPath: tf1.path))
+    check(!FileManager.default.fileExists(atPath: td1.path))
+    dlCommand(["action": "deleteAllDownloads"])
+    check(dlEvents.last?["type"] as? String == "history")
+    check((dlEvents.last?["files"] as? [[String: Any]])?.isEmpty == true)
+    check(!FileManager.default.fileExists(atPath: tf2.path))
+    check(!FileManager.default.fileExists(atPath: td2.path))
+
+    // Active incoming transfer destination is protected from deleteDownload / deleteAllDownloads until terminal.
+    NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared,
+                                    userInfo: ["id": "active-dl", "direction": "incoming", "state": "consent"])
+    dlCommand(["action": "respond", "id": "active-dl", "accept": true])
+    let activeDest = AQNearbyBridge.shared.destinations.last!
+    let activeFile = activeDest.appendingPathComponent("in-progress.bin")
+    try Data("partial".utf8).write(to: activeFile)
+    dlCommand(["action": "deleteDownload", "url": activeFile.absoluteString])
+    check(dlEvents.last?["type"] as? String == "error" && dlEvents.last?["code"] as? String == "delete_failed")
+    check(FileManager.default.fileExists(atPath: activeFile.path))
+    NotificationCenter.default.post(name: .init("AQTransferChanged"), object: AQNearbyBridge.shared,
+                                    userInfo: ["id": "active-dl", "direction": "incoming", "state": "finished", "urls": [activeFile]])
+    dlCommand(["action": "deleteDownload", "url": activeFile.absoluteString])
+    check(dlEvents.last?["type"] as? String == "history" && (dlEvents.last?["files"] as? [[String: Any]])?.isEmpty == true)
+    check(!FileManager.default.fileExists(atPath: activeFile.path))
+}
 print("AirQuickDownloads tests passed")
 
 // Late progress and duplicate completion cannot restart a transfer during preview work.

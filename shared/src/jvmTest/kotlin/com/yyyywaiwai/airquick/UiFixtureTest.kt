@@ -409,6 +409,105 @@ class UiFixtureTest {
             Locale.setDefault(originalLocale)
         }
     }
+
+    @Test
+    fun downloadsScreenSupportsShareSingleDeleteAndDeleteAllAcrossLocales() {
+        if (System.getProperty("os.name") != "Mac OS X" || System.getProperty("os.arch") != "aarch64") return
+        val output = File("../../.build/airquick-app/downloads-delete/fixtures").absoluteFile
+        data class Labels(
+            val openDownloads: String,
+            val deletePhoto: String,
+            val deleteConfirm: String,
+            val cancel: String,
+            val deleteAll: String,
+            val noDownloads: String,
+        )
+        val cases = mapOf(
+            "ja" to Labels("ダウンロード", "photo.jpg を削除", "削除", "キャンセル", "すべて削除", "アプリ内に保存したファイルはありません"),
+            "en" to Labels("Quick Share downloads", "Delete photo.jpg", "Delete", "Cancel", "Delete all", "No files saved in the app"),
+            "zh-Hans" to Labels("Quick Share 下载", "删除 photo.jpg", "删除", "取消", "全部删除", "应用内没有已保存的文件"),
+        )
+        for ((tag, labels) in cases) {
+            Locale.setDefault(Locale.forLanguageTag(tag))
+            for (dark in listOf(false, true)) for ((width, height) in listOf(375 to 812, 390 to 844, 820 to 1180)) {
+                val bridge = AppBridge()
+                val commands = mutableListOf<String>()
+                var stored = listOf(
+                    """{"name":"photo.jpg","url":"file:///Received/1/photo.jpg","size":2048}""",
+                    """{"name":"report.pdf","url":"file:///Received/2/report.pdf","size":16384}""",
+                )
+                fun emitHistory() { bridge.update("""{"type":"history","files":[${stored.joinToString(",")}]}""") }
+                bridge.onCommand = { command ->
+                    commands.add(command)
+                    when {
+                        command.contains("\"listDownloads\"") -> emitHistory()
+                        command.contains("\"deleteDownload\"") -> {
+                            stored = stored.filterNot { command.contains("photo.jpg") && it.contains("photo.jpg") }
+                            emitHistory()
+                        }
+                        command.contains("\"deleteAllDownloads\"") -> {
+                            stored = emptyList()
+                            emitHistory()
+                        }
+                    }
+                }
+                val scene = ImageComposeScene(width, height, density = Density(1f)) {
+                    CompositionLocalProvider(LocalSystemTheme provides if (dark) SystemTheme.Dark else SystemTheme.Light) { AirQuickApp(bridge) }
+                }
+                try {
+                    var frame = 0L
+                    fun render() { repeat(3) { frame += 1_000_000_000L; scene.render(frame) } }
+                    fun nodes() = scene.semanticsOwners.flatMap { it.rootSemanticsNode.nodes() }
+                    fun tap(node: SemanticsNode) {
+                        scene.sendPointerEvent(PointerEventType.Press, node.boundsInWindow.center)
+                        scene.sendPointerEvent(PointerEventType.Release, node.boundsInWindow.center)
+                        render()
+                    }
+                    render()
+                    tap(nodes().first { labels.openDownloads in it.labels() })
+                    assertTrue(nodes().any { "photo.jpg" in it.labels() })
+                    assertTrue(nodes().any { "report.pdf" in it.labels() })
+                    val deleteAllButton = nodes().first { labels.deleteAll in it.labels() && it.config.getOrNull(SemanticsProperties.Role) == Role.Button }
+                    assertTrue(deleteAllButton.boundsInWindow.left >= 0 && deleteAllButton.boundsInWindow.right <= width, "$tag/$width: Delete all button must fit screen")
+                    val deleteAllText = nodes().first { labels.deleteAll in it.labels() && it.config.getOrNull(SemanticsActions.GetTextLayoutResult) != null }
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    assertTrue(deleteAllText.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts))
+                    assertEquals(1, layouts.single().lineCount, "$tag/$width: Delete all must not wrap")
+
+                    val file = File(output, "$tag/${if (dark) "dark" else "light"}-${width}dp-downloads.png")
+                    check(file.parentFile.mkdirs() || file.parentFile.isDirectory)
+                    file.writeBytes(scene.render(frame).encodeToData()!!.bytes)
+
+                    // Tapping the file row shares it without opening delete confirmation.
+                    tap(nodes().first { "photo.jpg" in it.labels() })
+                    assertTrue(commands.last().contains("\"shareFile\"") && commands.last().contains("photo.jpg"))
+
+                    // Tapping the delete icon opens confirmation; cancel does not delete.
+                    val beforeCancel = commands.size
+                    tap(nodes().first { labels.deletePhoto in it.labels() })
+                    tap(nodes().first { labels.cancel in it.labels() && it.config.getOrNull(SemanticsProperties.Role) == Role.Button })
+                    assertTrue(commands.drop(beforeCancel).none { it.contains("\"deleteDownload\"") })
+                    assertTrue(nodes().any { "photo.jpg" in it.labels() })
+
+                    // Confirming delete removes the item.
+                    tap(nodes().first { labels.deletePhoto in it.labels() })
+                    tap(nodes().first { labels.deleteConfirm in it.labels() && it.config.getOrNull(SemanticsProperties.Role) == Role.Button })
+                    assertTrue(commands.any { it.contains("\"deleteDownload\"") && it.contains("photo.jpg") })
+                    assertTrue(nodes().none { "photo.jpg" in it.labels() })
+                    assertTrue(nodes().any { "report.pdf" in it.labels() })
+
+                    // Confirming delete all clears remaining items and shows the empty state.
+                    tap(nodes().first { labels.deleteAll in it.labels() && it.config.getOrNull(SemanticsProperties.Role) == Role.Button })
+                    val confirmDeleteAll = nodes().last { labels.deleteAll in it.labels() && it.config.getOrNull(SemanticsProperties.Role) == Role.Button }
+                    tap(confirmDeleteAll)
+                    assertTrue(commands.any { it.contains("\"deleteAllDownloads\"") })
+                    assertTrue(nodes().none { "report.pdf" in it.labels() })
+                    assertTrue(nodes().any { labels.noDownloads in it.labels() })
+                    assertTrue(nodes().none { labels.deleteAll in it.labels() })
+                } finally { scene.close() }
+            }
+        }
+    }
 }
 
 private fun SemanticsNode.texts(): List<String> =

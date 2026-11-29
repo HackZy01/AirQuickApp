@@ -88,7 +88,7 @@ final class ShareViewController: UIViewController, UIAdaptivePresentationControl
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let action = object["action"] as? String else { return }
         switch action {
-        case "selectFiles", "selectPhotos", "openURL", "shareFile", "loadLogs", "clearLogs", "exportLogs", "onboardingSeen":
+        case "selectFiles", "selectPhotos", "openURL", "shareFile", "deleteDownload", "deleteAllDownloads", "loadLogs", "clearLogs", "exportLogs", "onboardingSeen":
             return
         default:
             AirQuickTransport.shared.command(json: json)

@@ -768,22 +768,109 @@ private fun LogEntryCard(entry: LogEntry) {
 
 @Composable
 private fun Downloads(bridge: AppBridge) {
-    SectionLabel(stringResource(Res.string.quick_share_downloads))
-    Text(stringResource(Res.string.downloads_description), Modifier.padding(start = 8.dp, bottom = 16.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    var pendingDelete by remember { mutableStateOf<SharedFile?>(null) }
+    var confirmDeleteAll by remember { mutableStateOf(false) }
+    LaunchedEffect(bridge.history) {
+        if (bridge.history.isEmpty()) confirmDeleteAll = false
+        pendingDelete?.let { target ->
+            if (bridge.history.none { it.url == target.url }) pendingDelete = null
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            stringResource(Res.string.quick_share_downloads),
+            Modifier.weight(1f).padding(start = 8.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 14.sp,
+        )
+        if (bridge.history.isNotEmpty()) {
+            TextButton(
+                onClick = { confirmDeleteAll = true },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                QIcon("delete", null, 18, LocalContentColor.current)
+                Spacer(Modifier.width(4.dp))
+                Text(stringResource(Res.string.delete_all_downloads), maxLines = 1, softWrap = false)
+            }
+        }
+    }
+    Text(
+        stringResource(Res.string.downloads_description),
+        Modifier.padding(start = 8.dp, top = if (bridge.history.isEmpty()) 8.dp else 4.dp, bottom = 16.dp),
+        fontSize = 13.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
     if (bridge.history.isEmpty()) Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.padding(32.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             QIcon("history", null, 36, MaterialTheme.colorScheme.primary)
             Text(stringResource(Res.string.no_downloads), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    bridge.history.forEach { file ->
-        Surface(onClick = { bridge.share(file) }, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                QIcon("file", null, 28, MaterialTheme.colorScheme.primary)
-                Column(Modifier.weight(1f)) { Text(file.name, maxLines = 2, overflow = TextOverflow.Ellipsis); Text(formatSize(file.size), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp) }
-                QIcon("chevron", stringResource(Res.string.open_share), 20)
+    bridge.history.forEachIndexed { index, file ->
+        key("${file.url}-$index") {
+            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .clickable(onClickLabel = stringResource(Res.string.open_share)) { bridge.share(file) }
+                            .padding(start = 16.dp, top = 16.dp, bottom = 16.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        QIcon("file", null, 28, MaterialTheme.colorScheme.primary)
+                        Column(Modifier.weight(1f)) {
+                            Text(file.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(formatSize(file.size), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                        }
+                    }
+                    IconButton(
+                        onClick = { pendingDelete = file },
+                        modifier = Modifier.padding(end = 4.dp),
+                    ) {
+                        QIcon("delete", stringResource(Res.string.delete_download, file.name), 20, MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
+    }
+    pendingDelete?.let { file ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(Res.string.delete_download_title)) },
+            text = { Text(stringResource(Res.string.delete_download_message, file.name)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDelete = null
+                        bridge.deleteDownload(file)
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text(stringResource(Res.string.delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text(stringResource(Res.string.cancel)) }
+            },
+        )
+    }
+    if (confirmDeleteAll) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteAll = false },
+            title = { Text(stringResource(Res.string.delete_all_downloads_title)) },
+            text = { Text(pluralStringResource(Res.plurals.delete_all_downloads_message, bridge.history.size, bridge.history.size)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeleteAll = false
+                        bridge.deleteAllDownloads()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text(stringResource(Res.string.delete_all_downloads)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteAll = false }) { Text(stringResource(Res.string.cancel)) }
+            },
+        )
     }
 }
 
@@ -890,5 +977,6 @@ fun errorMessage(code: String): String = when (code) {
     "device_not_found", "unknown_device" -> stringResource(Res.string.error_device_missing)
     "cancel_no_space", "insufficient_space" -> stringResource(Res.string.error_space)
     "cancel_timeout", "timedOut" -> stringResource(Res.string.error_timeout)
+    "delete_failed" -> stringResource(Res.string.error_delete_download)
     else -> stringResource(Res.string.error_generic)
 }

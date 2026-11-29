@@ -424,4 +424,33 @@ class AppBridgeTest {
         bridge.update("""{"type":"accessibility","reduceMotion":false}""")
         assertFalse(bridge.reduceMotion)
     }
+
+    @Test fun downloadDeletionCommandsValidateAndWaitForNativeHistory() {
+        val bridge = AppBridge()
+        val commands = mutableListOf<String>()
+        bridge.onCommand = { commands.add(it) }
+        bridge.deleteAllDownloads()
+        bridge.deleteDownload(SharedFile("missing.txt", ""))
+        assertTrue(commands.isEmpty())
+
+        bridge.update("""{"type":"history","files":[{"name":"a.txt","url":"file:///Received/1/a.txt","size":10},{"name":"b.txt","url":"file:///Received/2/b.txt","size":20}]}""")
+        assertEquals(2, bridge.history.size)
+
+        bridge.deleteDownload(bridge.history.first())
+        val deleteOne = Json.parseToJsonElement(commands.single()).jsonObject
+        assertEquals("deleteDownload", deleteOne["action"]?.jsonPrimitive?.content)
+        assertEquals("file:///Received/1/a.txt", deleteOne["url"]?.jsonPrimitive?.content)
+        assertEquals(2, bridge.history.size) // UI waits for native history refresh.
+
+        bridge.update("""{"type":"history","files":[{"name":"b.txt","url":"file:///Received/2/b.txt","size":20}]}""")
+        assertEquals(1, bridge.history.size)
+
+        bridge.deleteAllDownloads()
+        val deleteAll = Json.parseToJsonElement(commands.last()).jsonObject
+        assertEquals("deleteAllDownloads", deleteAll["action"]?.jsonPrimitive?.content)
+        assertEquals(1, bridge.history.size)
+
+        bridge.update("""{"type":"history","files":[]}""")
+        assertTrue(bridge.history.isEmpty())
+    }
 }

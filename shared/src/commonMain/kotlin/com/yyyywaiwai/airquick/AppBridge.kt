@@ -236,6 +236,18 @@ class AppBridge(initialDeviceType: Int = 0) {
         put("action", "shareFile"); put("url", file.url)
     })
 
+    fun deleteDownload(file: SharedFile) {
+        if (file.url.isBlank()) return
+        sendJson(buildJsonObject {
+            put("action", "deleteDownload"); put("url", file.url)
+        })
+    }
+
+    fun deleteAllDownloads() {
+        if (history.isEmpty()) return
+        command("deleteAllDownloads")
+    }
+
     fun openURL(url: String) = sendJson(buildJsonObject {
         put("action", "openURL"); put("url", url)
     })
