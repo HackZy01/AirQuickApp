@@ -27,8 +27,9 @@ BWU_MANAGER='./connections/implementation/bwu_manager.cc'
 NW_PARAMS='./internal/platform/implementation/apple/Mediums/WiFiCommon/GNCNWParameters.m'
 WAIT_DISCOVERER='./connections/swift/NearbyConnections/Sources/Discoverer.swift'
 PACKAGE='./Package.swift'
+TRACKER='./connections/implementation/mediums/ble/discovered_peripheral_tracker'
 OLD_OVERLAYS=("$HOTSPOT" "$WIFI" "$BWU" "$PEER_CHANNEL" "$PEER_BASE_HEADER" "$PEER_BASE_SOURCE" "$PEER_PCP" "$PEER_GATE" "$L2CAP_BLE" "$L2CAP_BRIDGE" "$L2CAP_MEDIUM_HEADER" "$L2CAP_MEDIUM")
-OVERLAYS=("${OLD_OVERLAYS[@]}" "$NW_PARAMS" "$WAIT_DISCOVERER" "$PACKAGE")
+OVERLAYS=("${OLD_OVERLAYS[@]}" "$NW_PARAMS" "$WAIT_DISCOVERER" "$PACKAGE" "$TRACKER.cc" "$TRACKER.h")
 LEGACY_HOTSPOT=440c6a388a8a579f9f6218a42439972aee5cc5fff7c06f77e810f9aa8608d601
 XCODE_USER_SCHEME='^\./\.swiftpm/xcode/xcuserdata/[^/]+\.xcuserdatad/xcschemes/xcschememanagement\.plist$'
 MODE="${1:---auto}"
@@ -64,7 +65,7 @@ trap 'exit 1' HUP INT TERM
 printf '%s\n' "${OLD_OVERLAYS[@]}" "${OVERLAYS[@]}" "$BWU_MANAGER" | LC_ALL=C sort -u > "$TMP/overlay.paths"
 manifest() {
   local hashes="$1" dest="$2"
-  awk -v a="$HOTSPOT" -v b="$WIFI" -v c="$BWU" -v p="$PEER_PCP" -v m="$BWU_MANAGER" -v n="$NW_PARAMS" -v d="$WAIT_DISCOVERER" -v q="$PACKAGE" -v added="$PEER_GATE" '
+  awk -v a="$HOTSPOT" -v b="$WIFI" -v c="$BWU" -v p="$PEER_PCP" -v m="$BWU_MANAGER" -v n="$NW_PARAMS" -v d="$WAIT_DISCOVERER" -v q="$PACKAGE" -v t="$TRACKER.cc" -v h="$TRACKER.h" -v added="$PEER_GATE" '
     FILENAME==ARGV[1] { if (allowed[$0]++) bad=1; total++; next }
     FILENAME==ARGV[2] {
       if (length($1)!=64 || $1 ~ /[^0-9a-f]/ || NF!=2 || !($2 in allowed) || seen[$2]++) bad=1
@@ -72,6 +73,10 @@ manifest() {
     }
     { path=substr($0,67); if (path==added) bad=1; if (path in hash) { print hash[path] "  " path; found[path]++ } else print }
     END {
+      if ((t in hash) || (h in hash)) {
+        if (count!=17 || !(t in hash) || !(h in hash)) exit 1
+        count-=2
+      }
       if (bad || !((count==3 && (a in hash) && (b in hash) && (c in hash)) || (count==12 && (a in hash) && (b in hash) && (c in hash) && (added in hash) && !(m in hash) && !(n in hash) && !(d in hash) && !(q in hash)) || (count==4 && (a in hash) && (p in hash) && (m in hash) && (n in hash)) || (count==13 && (a in hash) && (b in hash) && (c in hash) && (added in hash) && (n in hash) && !(m in hash) && !(d in hash) && !(q in hash)) || (count==14 && (a in hash) && (added in hash) && (n in hash) && (d in hash) && !(m in hash) && !(q in hash)) || (count==15 && (a in hash) && (added in hash) && (n in hash) && (d in hash) && (q in hash) && !(m in hash)))) exit 1
       for (path in hash) if (path!=added && found[path]!=1) exit 1
       if (added in hash) print hash[added] "  " added
@@ -122,6 +127,7 @@ TREE="$TMP/root/.build/nearby-sdk-product"
 cp "$APP/GNCHotspotMedium.m" "$TREE/$HOTSPOT"
 (cd "$TREE" && patch -s -p1 < "$APP/peer-recovered.patch")
 (cd "$TREE" && patch -s -p1 < "$APP/ble-peripheral-lifecycle.patch")
+(cd "$TREE" && patch -s -p1 < "$APP/parallel-ble-discovery.patch")
 cp "$APP/aq_ble_peer_ready_gate.h" "$TREE/$PEER_GATE"
 python3 "$APP/redact-hotspot.py" "$TREE"
 python3 "$APP/patch-ble-discovery.py" "$TREE"

@@ -13,6 +13,7 @@ python3 tests/test-p2p-build-audit.py
 python3 tests/test-prepare-nearby-app.py
 python3 tests/test-hybrid-sdk.py
 python3 tests/test-ble-discovery.py
+python3 tests/test-discovery-fetch.py
 python3 tests/test-lan-cache-wait.py
 bash tests/test-logs.sh
 bash tests/test-hotspot.sh

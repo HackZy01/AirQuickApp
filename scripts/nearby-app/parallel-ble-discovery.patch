@@ -1,0 +1,113 @@
+--- a/connections/implementation/mediums/ble/discovered_peripheral_tracker.h
++++ b/connections/implementation/mediums/ble/discovered_peripheral_tracker.h
+@@ -379,8 +379,9 @@
+   std::deque<GattFetchTask> gatt_fetch_tasks_ ABSL_GUARDED_BY(task_mutex_);
+   std::deque<GattFetchTask> gatt_extended_fetch_tasks_
+       ABSL_GUARDED_BY(task_mutex_);
+-  // The advertisement header that is currently being fetched in the executor.
+-  std::optional<BleAdvertisementHeader> fetch_in_progress_header_
++  absl::flat_hash_set<BleAdvertisementHeader> fetching_headers_
++      ABSL_GUARDED_BY(task_mutex_);
++  absl::flat_hash_set<api::ble::BlePeripheral::UniqueId> fetching_peripherals_
+       ABSL_GUARDED_BY(task_mutex_);
+ 
+   // Maps an advertisement header's hash with the time it's reported lost.
+--- a/connections/implementation/mediums/ble/discovered_peripheral_tracker.cc
++++ b/connections/implementation/mediums/ble/discovered_peripheral_tracker.cc
+@@ -60,7 +60,7 @@
+ namespace connections {
+ namespace mediums {
+ namespace {
+-constexpr int kGattThreadCount = 1;
++constexpr int kGattThreadCount = 2;
+ constexpr absl::Duration kInstantLostAdvertisementTimeout = absl::Seconds(60);
+ constexpr absl::Duration kExtendedAdvertisementHeaderDelay = absl::Seconds(3);
+ constexpr absl::Duration kAdvertisementHeaderExpiry = absl::Seconds(15);
+@@ -84,7 +84,9 @@
+     return;
+   }
+   executor_ = std::make_unique<MultiThreadExecutor>(kGattThreadCount);
+-  executor_->Execute([this]() { GattFetchingLoop(); });
++  for (int i = 0; i < kGattThreadCount; ++i) {
++    executor_->Execute([this]() { GattFetchingLoop(); });
++  }
+ }
+ 
+ void DiscoveredPeripheralTracker::Shutdown() {
+@@ -786,8 +788,7 @@
+   {
+     MutexLock lock(&task_mutex_);
+     // Check if the advertisement header is already in progress.
+-    if (fetch_in_progress_header_.has_value() &&
+-        fetch_in_progress_header_ == advertisement_header) {
++    if (fetching_headers_.contains(advertisement_header)) {
+       UpdateCommonStateForFoundBleAdvertisement(advertisement_header);
+       return;
+     }
+@@ -1000,41 +1001,29 @@
+ void DiscoveredPeripheralTracker::GattFetchingLoop() {
+   while (true) {
+     GattFetchTask task;
+-    bool found_task = false;
+     {
+       MutexLock lock(&task_mutex_);
+-      if (shutting_down_) {
+-        gatt_fetch_tasks_.clear();
+-        return;
+-      }
+-      while (gatt_fetch_tasks_.empty() && gatt_extended_fetch_tasks_.empty() &&
+-             !shutting_down_) {
++      auto take = [&](std::deque<GattFetchTask>& queue) {
++        // Keep probes to one per peripheral, even if its advertisement changes.
++        auto it = std::find_if(queue.begin(), queue.end(), [&](const auto& item) {
++          return !fetching_peripherals_.contains(*item.peripheral.GetUniqueId());
++        });
++        if (it == queue.end()) return false;
++        task = std::move(*it);
++        queue.erase(it);
++        fetching_peripherals_.insert(*task.peripheral.GetUniqueId());
++        fetching_headers_.insert(task.advertisement_header);
++        return true;
++      };
++      while (!shutting_down_ && !take(gatt_fetch_tasks_) &&
++             !take(gatt_extended_fetch_tasks_)) {
+         cond_.Wait();
+       }
+-
+       if (shutting_down_) {
+         gatt_fetch_tasks_.clear();
+         gatt_extended_fetch_tasks_.clear();
+         return;
+       }
+-
+-      // Non-extended advertisements are prioritized over extended
+-      // advertisements.
+-      if (!gatt_fetch_tasks_.empty()) {
+-        task = std::move(gatt_fetch_tasks_.front());
+-        gatt_fetch_tasks_.pop_front();
+-        fetch_in_progress_header_ = task.advertisement_header;
+-        found_task = true;
+-      } else if (!gatt_extended_fetch_tasks_.empty()) {
+-        task = std::move(gatt_extended_fetch_tasks_.front());
+-        gatt_extended_fetch_tasks_.pop_front();
+-        fetch_in_progress_header_ = task.advertisement_header;
+-        found_task = true;
+-      }
+-    }
+-    if (!found_task) {
+-      LOG(WARNING) << "No task found, skip to fetch raw advertisement.";
+-      continue;
+     }
+ 
+     // Check if the task is expired.
+@@ -1052,7 +1041,9 @@
+     // Clear in progress header after the task is done.
+     {
+       MutexLock lock(&task_mutex_);
+-      fetch_in_progress_header_.reset();
++      fetching_headers_.erase(task.advertisement_header);
++      fetching_peripherals_.erase(*task.peripheral.GetUniqueId());
++      cond_.Notify();
+     }
+   }
+ }
