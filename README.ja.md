@@ -11,7 +11,7 @@ AirQuickApp は、未脱獄の iPhone / iPad 向け Quick Share 互換アプリ�
 | アプリ名 | AirQuickApp |
 | Bundle ID | `com.yyyywaiwai.AirQuickApp` |
 | iOS | 16.0 以降 |
-| バージョン | 1.0.0（build 11） |
+| バージョン | 1.0.0（build 12） |
 | 対象 | arm64、arm64 Simulator のみ（x86_64 Simulator は対象外） |
 | 表示言語 | 英語（既定）、日本語、簡体字中国語。iOS の言語設定に従い、アプリ独自の切り替えはありません |
 | 外観 | iOS のライト／ダークモードに追従 |
