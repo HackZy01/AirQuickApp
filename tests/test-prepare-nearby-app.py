@@ -29,7 +29,9 @@ old = [hotspot, wifi, bwu, 'connections/implementation/endpoint_channel.h',
 previous_lan = [hotspot, pcp, manager, params]
 tracker = 'connections/implementation/mediums/ble/discovered_peripheral_tracker'
 previous = old + [params, wait_discoverer, package]
-current = previous + [tracker + '.cc', tracker + '.h']
+payload_manager = 'connections/implementation/payload_manager.cc'
+previous_tracker = previous + [tracker + '.cc', tracker + '.h']
+current = previous_tracker + [payload_manager]
 digest = lambda data: hashlib.sha256(data).hexdigest()
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
@@ -72,7 +74,8 @@ cp -R "$AQ_NEARBY_SOURCE" "$root/.build/nearby-sdk-product"
         (app / name).write_text(''.join(chunks))
     make_patch('peer-recovered.patch', old[3:7])
     make_patch('ble-peripheral-lifecycle.patch', [old[9]])
-    make_patch('parallel-ble-discovery.patch', current[-2:])
+    make_patch('parallel-ble-discovery.patch', previous_tracker[-2:])
+    make_patch('wait-for-file-wifi.patch', [payload_manager])
     def fake_script(name, paths):
         (app / name).write_text(f"""from pathlib import Path
 import sys
@@ -114,10 +117,11 @@ for name in {paths!r}:
         assert (target / wait_discoverer).read_text().endswith('patch-lan-cache-wait.py\n')
         assert (target / package).read_text().endswith('patch-package.py\n')
         assert (target / manager).read_bytes() == (baseline / manager).read_bytes()
-        for path in current[-2:]:
+        for path in previous_tracker[-2:]:
             assert (target / path).read_text().endswith('parallel-ble-discovery.patch\n')
+        assert (target / payload_manager).read_text().endswith('wait-for-file-wifi.patch\n')
         assert len(state.read_text().splitlines()) == len(current)
-    for paths in (old[:3], old, previous_lan, old + [params], old + [params, wait_discoverer], previous):
+    for paths in (old[:3], old, previous_lan, old + [params], old + [params, wait_discoverer], previous, previous_tracker):
         install_previous(paths)
         edit = target / 'other/file'
         original = edit.read_bytes()

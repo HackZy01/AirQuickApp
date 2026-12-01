@@ -4,6 +4,7 @@
 #import "internal/platform/implementation/apple/Mediums/WiFiCommon/GNCNWFramework.h"
 #import <Network/Network.h>
 #import <NetworkExtension/NetworkExtension.h>
+#import <os/log.h>
 
 #ifndef AQ_HOTSPOT_TIMEOUT_NSEC
 #define AQ_HOTSPOT_TIMEOUT_NSEC (30LL * NSEC_PER_SEC)
@@ -76,7 +77,10 @@ static BOOL AQValidCredentials(NSString *ssid, NSString *password) {
   for (NSUInteger i = 0; i < p.length; ++i) if (pb[i] < 0x20 || pb[i] > 0x7e) return NO;
   return YES;
 }
-bool AQHotspotHelperAvailable(void) { return true; }
+bool AQHotspotHelperAvailable(void) {
+  // The Share Extension uses the same SDK but has no Hotspot Configuration entitlement.
+  return [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSExtension"] == nil;
+}
 
 @implementation GNCHotspotMedium {
   dispatch_queue_t _hotspotQueue;
@@ -97,7 +101,7 @@ bool AQHotspotHelperAvailable(void) { return true; }
 - (BOOL)connectToWifiNetworkWithSSID:(NSString *)ssid password:(NSString *)password frequency:(NSInteger)frequency {
   (void)frequency;
   // NE callbacks may be delivered on main; never block that queue.
-  if ([NSThread isMainThread] || !AQValidCredentials(ssid, password)) return NO;
+  if ([NSThread isMainThread] || !AQHotspotHelperAvailable() || !AQValidCredentials(ssid, password)) return NO;
   AQHotspotAttempt *op = [AQHotspotAttempt new];
   op.ssid = ssid; op.owner = self; op.done = dispatch_semaphore_create(0);
   [AQLock lock];
@@ -119,6 +123,7 @@ bool AQHotspotHelperAvailable(void) { return true; }
         [AQLock unlock]; dispatch_semaphore_signal(op.done); return;
       }
       [AQLock unlock];
+      os_log(OS_LOG_DEFAULT, "AirQuickBWU: hotspot join begin");
       [[NEHotspotConfigurationManager sharedManager] applyConfiguration:config completionHandler:^(NSError *error) {
         [AQLock lock];
         GNCHotspotMedium *owner = op.owner;
@@ -149,8 +154,10 @@ bool AQHotspotHelperAvailable(void) { return true; }
   (void)AQ_HOTSPOT_WAIT(op.done, dispatch_time(DISPATCH_TIME_NOW, AQ_HOTSPOT_TIMEOUT_NSEC));
   [AQLock lock];
   if (!op.finished) op.abandoned = YES;
-  BOOL result = op.finished && op.succeeded;
+  BOOL finished = op.finished;
+  BOOL result = finished && op.succeeded;
   [AQLock unlock];
+  os_log(OS_LOG_DEFAULT, "AirQuickBWU: hotspot join end ok=%{public}d completed=%{public}d", result, finished);
   return result;
 }
 - (void)disconnectToWifiNetworkWithSSID:(NSString *)ssid {

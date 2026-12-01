@@ -15,6 +15,7 @@ python3 tests/test-hybrid-sdk.py
 python3 tests/test-ble-discovery.py
 python3 tests/test-discovery-fetch.py
 python3 tests/test-lan-cache-wait.py
+python3 tests/test-outgoing-wifi.py
 bash tests/test-logs.sh
 bash tests/test-hotspot.sh
 bash tests/test-transport.sh

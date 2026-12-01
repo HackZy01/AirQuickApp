@@ -23,7 +23,7 @@ AirQuickApp は相手の端末を Bluetooth で見つけ、データを Wi-Fi �
 - 同じ LAN は、両方の端末がすでに接続している Wi-Fi ネットワークです。
 - Android の転送用 Wi-Fi は、共通のネットワークで通信できないときに Android 端末が転送のために作る、一時的な Wi-Fi ネットワークです。
 
-アプリは同じ LAN を優先し、LAN で接続できない場合だけ Android の転送用 Wi-Fi を使います。Wi-Fi Aware は使いません。
+アプリは同じ LAN を優先し、LAN で接続できない場合だけ Android の転送用 Wi-Fi を使います。Wi-Fi Aware は使いません。 Android の転送用 Wi-Fi でファイルを送る場合は、Wi-Fi への切り替えが完了してからファイル本体を送ります。相手の発見や転送の準備には引き続き BLE を使います。
 
 ### アプリの構成
 

@@ -11,3 +11,17 @@ xcrun clang -fobjc-arc -fblocks -Werror -Wno-nullability-completeness \
   "$ROOT/scripts/nearby-app/GNCHotspotMedium.m" \
   "$ROOT/tests/hotspot-mock/test-hotspot.m" -framework Foundation -framework Network -o "$TMP/test-hotspot"
 "$TMP/test-hotspot"
+
+# Both iOS targets link the same SDK. Use bundle metadata to exercise its runtime guard.
+bundle="$TMP/Share.appex/Contents"
+mkdir -p "$bundle/MacOS"
+cat > "$bundle/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>test-hotspot</string>
+<key>CFBundleIdentifier</key><string>dev.airquick.hotspot-fixture</string>
+<key>NSExtension</key><dict/>
+</dict></plist>
+PLIST
+cp "$TMP/test-hotspot" "$bundle/MacOS/test-hotspot"
+"$bundle/MacOS/test-hotspot" --extension

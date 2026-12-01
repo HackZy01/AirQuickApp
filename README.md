@@ -23,7 +23,7 @@ AirQuickApp finds the other device over Bluetooth and moves the data over Wi-Fi.
 - the same LAN, meaning the Wi-Fi network both devices are already connected to;
 - the Android transfer Wi-Fi, a temporary Wi-Fi network that the Android device creates for the transfer when the two devices cannot reach each other over a shared network.
 
-The app prefers the same LAN and uses the Android transfer Wi-Fi only when the LAN connection is not possible. Wi-Fi Aware is not used.
+The app prefers the same LAN and uses the Android transfer Wi-Fi only when the LAN connection is not possible. Wi-Fi Aware is not used. When sending files via the Android hotspot, the app waits for the Wi-Fi handoff before sending file data. The initial BLE connection still carries discovery and negotiation.
 
 ### The parts
 

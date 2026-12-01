@@ -71,7 +71,14 @@ static dispatch_semaphore_t start(GNCHotspotMedium *m, BOOL *result) {
  dispatch_semaphore_t done=dispatch_semaphore_create(0);
  dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{ *result=[m connectToWifiNetworkWithSSID:@"fixture" password:@"password"]; dispatch_semaphore_signal(done); }); return done;
 }
-int main(void) { @autoreleasepool {
+extern bool AQHotspotHelperAvailable(void);
+int main(int argc, const char **argv) { @autoreleasepool {
+ if (argc > 1 && strcmp(argv[1], "--extension") == 0) {
+   CHECK(!AQHotspotHelperAvailable());
+   puts("hotspot unavailable to share extension: PASS");
+   return 0;
+ }
+ CHECK(AQHotspotHelperAvailable());
  preflightEvent=dispatch_semaphore_create(0); applyEvent=dispatch_semaphore_create(0);
  removedSSIDs=[NSMutableArray new];
  [NSUserDefaults.standardUserDefaults setObject:@"previous-transfer" forKey:ownedSSIDKey];
