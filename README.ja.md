@@ -64,7 +64,9 @@ flowchart TB
 
 Swift ホスト（`iosApp/`）は iOS の API が必要な処理を受け持ちます。ファイルと写真の選択、写真ライブラリへの保存、効果音、バックグラウンド実行時間の要求です。その中の `AirQuickTransport` が転送の操作を [AirQuickCore](https://github.com/yyyywaiwai/AirQuickCore) の呼び出しに変えます。AirQuickCore は脱獄 tweak の AirQuick と共通の通信コアで、Google の Nearby Connections SDK を動かします。この SDK が扱う通信は、BLE、Wi-Fi LAN、Wi-Fi ホットスポット（Android の転送用 Wi-Fi）の 3 つです。
 
-共有拡張はアプリ本体と同じコードを使うもう 1 つの起動方法です。アプリとは別の app extension の target（`iosApp/project.yml`）で、ほかのアプリの共有シートから iOS が起動します。表示するのは送信画面だけです。`AirQuickTransport`、AirQuickCore、SDK は同じソースからビルドします。ただし、アプリが Wi-Fi ネットワークに参加するために iOS が求める entitlement の `com.apple.developer.networking.HotspotConfiguration` を付けずに署名しています。そのため、共有拡張では Android の転送用 Wi-Fi の経路を使えません。
+共有拡張はアプリ本体とは別のターゲット（`iosApp/project.yml`）で、ほかのアプリの共有シートから起動します。送信画面だけを表示し、`AirQuickTransport`、AirQuickCore、SDK はアプリ本体と同じソースからビルドします。Android の転送用 Wi-Fi に参加する権限（`com.apple.developer.networking.HotspotConfiguration`）を持つのはアプリ本体だけです。共有シートから送るには、両端末が同じ LAN 上で通信できる必要があります。
+
+共有拡張にもこの権限を付けて、iPad Air M2（iPadOS 27.0.1）から Xiaomi 14（Android 16）への送信を試しました。Android が作った転送用 Wi-Fi（`DIRECT-` で始まるネットワーク）への参加確認は表示されず、`applyConfiguration` は `NEHotspotConfigurationErrorDomain` のエラー 11 を返しました。同じ LAN では、共有シートから送った 12 MiB のファイルが届き、送信元と受信先の SHA-256 が一致しました。
 
 ### 1 回の転送の流れ
 
@@ -194,7 +196,7 @@ flowchart TD
 
 ## インストール
 
-App Store 版はありません。Xcode でビルドし、自分の Apple Developer team で署名してインストールします。アプリは `com.apple.developer.networking.HotspotConfiguration` entitlement と App Group `group.com.yyyywaiwai.AirQuickApp` を使うため、両方の App ID で App Groups と Hotspot Configuration の capability を有効にする必要があります。
+App Store 版はありません。Xcode でビルドし、自分の Apple Developer team で署名してインストールします。App Groups はアプリ本体と共有拡張の両方の App ID で有効にし、どちらにも `group.com.yyyywaiwai.AirQuickApp` を割り当てます。Hotspot Configuration を有効にするのは本体の App ID だけです。
 
 プロジェクトには作者の識別子が入っています。別の team で署名する場合、次のファイルを編集します。
 

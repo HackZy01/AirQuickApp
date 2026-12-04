@@ -64,7 +64,9 @@ The screen is written in Kotlin with Compose Multiplatform (`shared/`). It does 
 
 The Swift host (`iosApp/`) does what needs iOS APIs: the file and photo pickers, saving to the photo library, sounds, and asking iOS for background time. Its `AirQuickTransport` turns the transfer commands into calls to [AirQuickCore](https://github.com/yyyywaiwai/AirQuickCore), the transport core shared with the AirQuick tweak. AirQuickCore drives Google's Nearby Connections SDK, and the SDK operates the three links: BLE, Wi-Fi LAN and Wi-Fi hotspot (the Android transfer Wi-Fi).
 
-The share extension is a second entry point into the same code. It is a separate app extension target (`iosApp/project.yml`) that iOS starts from the share sheet of another app. It shows only the send screen and is built from the same `AirQuickTransport`, AirQuickCore and SDK sources. It is signed without `com.apple.developer.networking.HotspotConfiguration`, the entitlement iOS requires before an app may join a Wi-Fi network, so the Android transfer Wi-Fi path is not available there.
+The share extension is a second entry point into the same code. It is a separate app extension target (`iosApp/project.yml`) that iOS starts from the share sheet of another app. It shows only the send screen and is built from the same `AirQuickTransport`, AirQuickCore and SDK sources. Only the main app is signed with `com.apple.developer.networking.HotspotConfiguration`. To send from the share sheet, the two devices must be able to reach each other over the same LAN.
+
+We tested a share extension signed with that entitlement on an iPad Air M2 (iPadOS 27.0.1) sending to a Xiaomi 14 (Android 16). No prompt appeared to join Android’s `DIRECT-` network, and `applyConfiguration` returned `NEHotspotConfigurationErrorDomain` code 11. Over a shared LAN, the same 12 MiB file arrived with a matching SHA-256 hash.
 
 ### One transfer, step by step
 
@@ -194,7 +196,7 @@ Start sending or accept a receive request while the app is open, and the transfe
 
 ## Install
 
-There is no App Store release: build the app with Xcode and sign it with your own Apple Developer team. The app uses the `com.apple.developer.networking.HotspotConfiguration` entitlement and the App Group `group.com.yyyywaiwai.AirQuickApp`, so your account needs the App Groups and Hotspot Configuration capabilities enabled on both App IDs.
+There is no App Store release: build the app with Xcode and sign it with your own Apple Developer team. Enable App Groups on both App IDs and assign `group.com.yyyywaiwai.AirQuickApp` to both. Enable Hotspot Configuration only on the main app’s App ID.
 
 The project files carry the author's identifiers. With a different Apple team you must edit:
 
