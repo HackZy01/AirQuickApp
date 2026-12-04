@@ -2,6 +2,8 @@
 
 English | [日本語](README.ja.md)
 
+![AirQuickApp](app-store/previews/header-expressive.png)
+
 AirQuickApp is a Quick Share compatible app for non-jailbroken iPhone and iPad: send and receive files, photos and videos with Android devices running Quick Share. The UI is Compose Multiplatform + Material 3 Expressive; transport, file handling and sounds are Swift, sharing the transport core with the [AirQuick](https://github.com/yyyywaiwai/AirQuickTweak) jailbreak tweak.
 
 This is not an official Google app. Google account integration and QR code sharing are not supported.
@@ -15,6 +17,10 @@ This is not an official Google app. Google account integration and QR code shari
 | Devices | arm64; arm64 Simulator only (no x86_64 Simulator) |
 | Languages | English (default), Japanese, Simplified Chinese — follows the iOS language; no in-app switch |
 | Appearance | Light/dark follows iOS |
+
+## Screenshots
+
+<img src="app-store/previews/en-US.jpg" alt="Sending, receiving and managing downloads in AirQuickApp on iPhone and iPad" width="660">
 
 ## How it works
 
