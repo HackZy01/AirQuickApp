@@ -901,6 +901,9 @@ private fun Settings(bridge: AppBridge, openLicenses: () -> Unit) {
             Text("AirQuickApp · $version", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
         }
     }
+    Surface(onClick = { bridge.openURL("https://github.com/yyyywaiwai/AirQuickApp") }, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+        Text("GitHub", Modifier.padding(20.dp), fontSize = 17.sp)
+    }
     Surface(onClick = openLicenses, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(Res.string.licenses), Modifier.padding(20.dp), fontSize = 17.sp)
     }

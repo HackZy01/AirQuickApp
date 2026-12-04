@@ -172,6 +172,8 @@ class UiFixtureTest {
                 assertTrue(nodes().any { it.labels().any { label -> label.contains("写真へのアクセス許可は不要") } })
                 assertTrue(nodes().any { it.labels().any { label -> label.contains("0.1.3（ビルド 7）") } })
                 File(output, "${if (dark) "dark" else "light"}-${width}dp-settings.png").writeBytes(scene.render(frame).encodeToData()!!.bytes)
+                tap("GitHub")
+                assertTrue(commands.contains("""{"action":"openURL","url":"https://github.com/yyyywaiwai/AirQuickApp"}"""))
                 tap("アプリ内")
                 assertTrue(commands.any { it.contains("setMediaSaveDestination") && it.contains("app") })
                 tap("ライセンス")
