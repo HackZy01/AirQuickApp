@@ -30,17 +30,19 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.backhandler.BackHandler
+import androidx.compose.ui.backhandler.PredictiveBackHandler
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import org.jetbrains.skia.Image as SkiaImage
 import kotlin.io.encoding.Base64
+import kotlin.coroutines.cancellation.CancellationException
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.*
@@ -84,7 +86,17 @@ fun AirQuickApp(bridge: AppBridge) {
     var menu by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(false) }
     // Edge swipe (iOS) / system back (Android): leave Settings, Downloads and Licenses like the toolbar back button.
-    BackHandler(enabled = page != "main") { page = if (page == "licenses") "settings" else "main" }
+    // The page follows the gesture while it is dragged and eases back if it is cancelled.
+    val backProgress = remember { Animatable(0f) }
+    PredictiveBackHandler(enabled = page != "main") { progress ->
+        try {
+            progress.collect { backProgress.snapTo(it.progress) }
+            page = if (page == "licenses") "settings" else "main"
+            backProgress.snapTo(0f)
+        } catch (e: CancellationException) {
+            backProgress.animateTo(0f)
+        }
+    }
     LaunchedEffect(bridge.onboarding) {
         if (!bridge.onboarding) { bridge.command("status"); bridge.command("listDownloads") }
     }
@@ -151,7 +163,14 @@ fun AirQuickApp(bridge: AppBridge) {
                                 }
                             }
                         }
-                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                        Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer {
+                            if (!bridge.reduceMotion) {
+                                val p = backProgress.value
+                                scaleX = 1f - 0.1f * p
+                                scaleY = 1f - 0.1f * p
+                                translationX = 24.dp.toPx() * p
+                            }
+                        }, contentAlignment = Alignment.TopCenter) {
                             AnimatedContent(
                                 targetState = page,
                                 transitionSpec = { if (pageDepth(targetState) > pageDepth(initialState)) axisForward else axisBackward },
