@@ -35,8 +35,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.layout.ContentScale
 import org.jetbrains.skia.Image as SkiaImage
 import kotlin.io.encoding.Base64
@@ -102,8 +100,6 @@ fun AirQuickApp(bridge: AppBridge) {
         }
     }
     val mainScroll = rememberScrollState()
-    // Material: icon-above-label items on compact widths, icon-beside-label (short bar) from 600dp.
-    val wide = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() >= 600.dp }
     MaterialExpressiveTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
         CompositionLocalProvider(LocalReduceMotion provides bridge.reduceMotion) {
             val onboardingTransition = aqOnboardingTransition()
@@ -179,11 +175,7 @@ fun AirQuickApp(bridge: AppBridge) {
                             }
                         }
                         AnimatedVisibility(visible = page == "main", enter = aqSlideBarIn(), exit = aqSlideBarOut()) {
-                            if (wide) ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, windowInsets = WindowInsets(0, 0, 0, 0), arrangement = ShortNavigationBarArrangement.Centered) {
-                                ShortNavigationBarItem(iconPosition = NavigationItemIconPosition.Start, selected = tab == "receive", onClick = { tab = "receive" }, icon = { Crossfade(tab == "receive", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "download" else "download_outline", stringResource(Res.string.receive), 26) } }, label = { Text(stringResource(Res.string.receive), fontSize = 14.sp) })
-                                ShortNavigationBarItem(iconPosition = NavigationItemIconPosition.Start, selected = tab == "send", onClick = { tab = "send" }, icon = { Crossfade(tab == "send", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "upload" else "upload_outline", stringResource(Res.string.send), 26) } }, label = { Text(stringResource(Res.string.send), fontSize = 14.sp) })
-                                ShortNavigationBarItem(iconPosition = NavigationItemIconPosition.Start, selected = tab == "logs", onClick = { tab = "logs" }, icon = { Crossfade(tab == "logs", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "logs" else "logs_outline", stringResource(Res.string.logs), 26) } }, label = { Text(stringResource(Res.string.logs), fontSize = 14.sp) })
-                            } else NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp, windowInsets = WindowInsets(0, 0, 0, 0)) {
+                            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp, windowInsets = WindowInsets(0, 0, 0, 0)) {
                                 NavigationBarItem(selected = tab == "receive", onClick = { tab = "receive" }, icon = { Crossfade(tab == "receive", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "download" else "download_outline", stringResource(Res.string.receive), 26) } }, label = { Text(stringResource(Res.string.receive), fontSize = 14.sp) })
                                 NavigationBarItem(selected = tab == "send", onClick = { tab = "send" }, icon = { Crossfade(tab == "send", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "upload" else "upload_outline", stringResource(Res.string.send), 26) } }, label = { Text(stringResource(Res.string.send), fontSize = 14.sp) })
                                 NavigationBarItem(selected = tab == "logs", onClick = { tab = "logs" }, icon = { Crossfade(tab == "logs", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "logs" else "logs_outline", stringResource(Res.string.logs), 26) } }, label = { Text(stringResource(Res.string.logs), fontSize = 14.sp) })
@@ -485,10 +477,10 @@ private fun SendContent(bridge: AppBridge, shareMode: Boolean = false) {
             if (!shareMode) {
                 Spacer(Modifier.height(20.dp))
                 Crossfade(targetState = bridge.selection.isEmpty(), modifier = Modifier.fillMaxWidth(), animationSpec = aqEffects(), label = "actions") { noSelection ->
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
                         if (noSelection) {
-                            Button(onClick = { bridge.command("selectPhotos") }, modifier = Modifier.weight(1f, fill = false).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) { QIcon("photo", null, 18, MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(ButtonDefaults.IconSpacing)); Text(stringResource(Res.string.select_photos), textAlign = TextAlign.Center) }
-                            Button(onClick = { bridge.command("selectFiles") }, modifier = Modifier.weight(1f, fill = false).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) { QIcon("file", null, 18, MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(ButtonDefaults.IconSpacing)); Text(stringResource(Res.string.select_files), textAlign = TextAlign.Center) }
+                            Button(onClick = { bridge.command("selectPhotos") }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) { QIcon("photo", null, 18, MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(2.dp)); Text(stringResource(Res.string.select_photos)) }
+                            Button(onClick = { bridge.command("selectFiles") }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) { QIcon("file", null, 18, MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(2.dp)); Text(stringResource(Res.string.select_files)) }
                         } else TextButton(onClick = { bridge.clearSelection() }) { QIcon("delete", null, 20, MaterialTheme.colorScheme.primary); Spacer(Modifier.width(8.dp)); Text(stringResource(Res.string.remove_files), fontSize = 16.sp) }
                     }
                 }
@@ -882,39 +874,67 @@ private fun Downloads(bridge: AppBridge) {
     }
 }
 
+// Grouped settings list: one stacked card per group, large outer corners, small inner corners.
+private class SettingsEntry(val onClick: (() -> Unit)? = null, val content: @Composable ColumnScope.() -> Unit)
+
+private val SettingsOuterCorner = 28.dp
+private val SettingsInnerCorner = 6.dp
+
+@Composable
+private fun SettingsGroup(vararg entries: SettingsEntry) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        entries.forEachIndexed { index, entry ->
+            val top = if (index == 0) SettingsOuterCorner else SettingsInnerCorner
+            val bottom = if (index == entries.lastIndex) SettingsOuterCorner else SettingsInnerCorner
+            val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+            val body: @Composable () -> Unit = {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(2.dp), content = entry.content)
+            }
+            val onClick = entry.onClick
+            if (onClick != null) Surface(onClick = onClick, shape = shape, color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth(), content = body)
+            else Surface(shape = shape, color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth(), content = body)
+        }
+    }
+}
+
+@Composable
+private fun SettingsTitle(text: String) { Text(text, fontSize = 17.sp) }
+
+@Composable
+private fun SettingsSummary(text: String, modifier: Modifier = Modifier) { Text(text, modifier, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+
 @Composable
 private fun Settings(bridge: AppBridge, openLicenses: () -> Unit) {
     Text("AirQuickApp", Modifier.padding(start = 8.dp, bottom = 24.dp), fontSize = 32.sp)
     var editing by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
-    Surface(onClick = { name = bridge.deviceName; editing = true }, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { Text(stringResource(Res.string.device_name), fontSize = 17.sp); Text(bridge.deviceName, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp) }
-    }
-    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-        Column(Modifier.padding(20.dp)) {
-            Text(stringResource(Res.string.media_destination), Modifier.padding(bottom = 8.dp), fontSize = 17.sp)
+    SettingsGroup(
+        SettingsEntry({ name = bridge.deviceName; editing = true }) {
+            SettingsTitle(stringResource(Res.string.device_name))
+            SettingsSummary(bridge.deviceName)
+        },
+        SettingsEntry {
+            SettingsTitle(stringResource(Res.string.media_destination))
+            Spacer(Modifier.height(6.dp))
             listOf("photos" to stringResource(Res.string.photo_library), "app" to stringResource(Res.string.in_app)).forEach { (value, label) ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).selectable(selected = bridge.mediaSaveDestination == value, role = Role.RadioButton, onClick = { bridge.requestMediaSaveDestination(value) }), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().selectable(selected = bridge.mediaSaveDestination == value, role = Role.RadioButton, onClick = { bridge.requestMediaSaveDestination(value) }), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = bridge.mediaSaveDestination == value, onClick = null)
-                    Text(label, Modifier.padding(start = 12.dp), fontSize = 14.sp)
+                    Text(label, Modifier.padding(start = 8.dp), fontSize = 14.sp)
                 }
             }
-            Text(stringResource(Res.string.media_destination_description), Modifier.padding(top = 8.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(stringResource(Res.string.app), fontSize = 17.sp)
+            SettingsSummary(stringResource(Res.string.media_destination_description), Modifier.padding(top = 6.dp))
+        },
+    )
+    Spacer(Modifier.height(16.dp))
+    SettingsGroup(
+        SettingsEntry {
+            SettingsTitle(stringResource(Res.string.app))
             val version = bridge.appVersion.takeIf { it.isNotBlank() }?.let { if (bridge.appBuild.isBlank()) it else stringResource(Res.string.version_build, it, bridge.appBuild) } ?: stringResource(Res.string.loading_info)
-            Text("AirQuickApp · $version", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-        }
-    }
-    Surface(onClick = { bridge.openURL("https://github.com/yyyywaiwai/AirQuickApp") }, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-        Text("GitHub", Modifier.padding(20.dp), fontSize = 17.sp)
-    }
-    Surface(onClick = openLicenses, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-        Text(stringResource(Res.string.licenses), Modifier.padding(20.dp), fontSize = 17.sp)
-    }
+            SettingsSummary("AirQuickApp · $version")
+        },
+        SettingsEntry({ bridge.openURL("https://github.com/yyyywaiwai/AirQuickApp") }) { SettingsTitle("GitHub") },
+        SettingsEntry(openLicenses) { SettingsTitle(stringResource(Res.string.licenses)) },
+    )
     if (editing) AlertDialog(onDismissRequest = { editing = false }, title = { Text(stringResource(Res.string.device_name)) }, text = {
         Column {
             OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text(stringResource(Res.string.device_name)) }, isError = !isValidDeviceName(name))
