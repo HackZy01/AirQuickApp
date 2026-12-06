@@ -35,7 +35,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -86,15 +85,19 @@ fun AirQuickApp(bridge: AppBridge) {
     var menu by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(false) }
     // Edge swipe (iOS) / system back (Android): leave Settings, Downloads and Licenses like the toolbar back button.
-    // The page follows the gesture while it is dragged and eases back if it is cancelled.
-    val backProgress = remember { Animatable(0f) }
+    // The page transition is seekable, so the swipe scrubs it and the page underneath shows through.
+    val pageTransitionState = remember { SeekableTransitionState(page) }
+    val pageTransition = rememberTransition(pageTransitionState, label = "page")
+    LaunchedEffect(page) {
+        if (pageTransitionState.currentState != page) pageTransitionState.animateTo(page)
+    }
     PredictiveBackHandler(enabled = page != "main") { progress ->
+        val target = if (page == "licenses") "settings" else "main"
         try {
-            progress.collect { backProgress.snapTo(it.progress) }
-            page = if (page == "licenses") "settings" else "main"
-            backProgress.snapTo(0f)
+            progress.collect { pageTransitionState.seekTo(it.progress, target) }
+            page = target
         } catch (e: CancellationException) {
-            backProgress.animateTo(0f)
+            pageTransitionState.animateTo(pageTransitionState.currentState)
         }
     }
     LaunchedEffect(bridge.onboarding) {
@@ -163,16 +166,8 @@ fun AirQuickApp(bridge: AppBridge) {
                                 }
                             }
                         }
-                        Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer {
-                            if (!bridge.reduceMotion) {
-                                val p = backProgress.value
-                                scaleX = 1f - 0.1f * p
-                                scaleY = 1f - 0.1f * p
-                                translationX = 24.dp.toPx() * p
-                            }
-                        }, contentAlignment = Alignment.TopCenter) {
-                            AnimatedContent(
-                                targetState = page,
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                            pageTransition.AnimatedContent(
                                 transitionSpec = { if (pageDepth(targetState) > pageDepth(initialState)) axisForward else axisBackward },
                                 label = "page",
                             ) { shownPage ->
