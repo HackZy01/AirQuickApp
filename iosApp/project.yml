@@ -126,6 +126,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.yyyywaiwai.AirQuickApp
         PRODUCT_NAME: AirQuickApp
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconLegacy
         INFOPLIST_FILE: AirQuickApp/Info.plist
         CODE_SIGN_ENTITLEMENTS: AirQuickApp/AirQuickApp.entitlements
         CODE_SIGN_STYLE: Automatic
