@@ -931,7 +931,7 @@ private fun SettingsGroup(vararg entries: SettingsEntry) {
 }
 
 @Composable
-private fun SettingsTitle(text: String) { Text(text, fontSize = 17.sp) }
+private fun SettingsTitle(text: String, modifier: Modifier = Modifier) { Text(text, modifier, fontSize = 17.sp) }
 
 @Composable
 private fun SettingsSummary(text: String, modifier: Modifier = Modifier) { Text(text, modifier, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -965,7 +965,12 @@ private fun Settings(bridge: AppBridge, openLicenses: () -> Unit) {
             val version = bridge.appVersion.takeIf { it.isNotBlank() }?.let { if (bridge.appBuild.isBlank()) it else stringResource(Res.string.version_build, it, bridge.appBuild) } ?: stringResource(Res.string.loading_info)
             SettingsSummary("AirQuickApp · $version")
         },
-        SettingsEntry({ bridge.openURL("https://github.com/yyyywaiwai/AirQuickApp") }) { SettingsTitle("GitHub") },
+        SettingsEntry({ bridge.openURL("https://github.com/yyyywaiwai/AirQuickApp") }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SettingsTitle("GitHub", Modifier.weight(1f))
+                QIcon("open_in_new", null, 24, MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
         SettingsEntry(openLicenses) { SettingsTitle(stringResource(Res.string.licenses)) },
     )
     if (editing) AlertDialog(onDismissRequest = { editing = false }, title = { Text(stringResource(Res.string.device_name)) }, text = {
@@ -1009,6 +1014,7 @@ internal fun QIcon(kind: String, label: String?, size: Int = 24, color: Color = 
         "download" -> Res.drawable.qs_download_filled
         "download_outline" -> Res.drawable.qs_download_outline
         "settings" -> Res.drawable.qs_settings
+        "open_in_new" -> Res.drawable.qs_open_in_new
         "upload" -> Res.drawable.qs_upload_filled
         "upload_outline" -> Res.drawable.qs_upload_outline
         "logs" -> Res.drawable.qs_logs_filled
