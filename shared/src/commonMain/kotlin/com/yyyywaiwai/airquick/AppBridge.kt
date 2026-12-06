@@ -11,6 +11,8 @@ data class AppError(val code: String, val message: String = "")
 data class Peer(val id: String, val name: String, val type: Int = 0)
 data class LogEntry(val time: Long, val level: String, val category: String, val message: String, val timeText: String = "")
 data class SharedFile(val name: String, val url: String, val size: Long = 0)
+/** A screen requested from outside the UI, e.g. a Control Center control or a Shortcut. */
+data class NavigationRequest(val tab: String, val serial: Int)
 data class Transfer(
     val id: String,
     val direction: String,
@@ -74,6 +76,9 @@ class AppBridge(initialDeviceType: Int = 0) {
 
     var reduceMotion by mutableStateOf(false)
         private set
+    var navigationRequest by mutableStateOf<NavigationRequest?>(null)
+        private set
+    private var navigationSerial = 0
 
     // Keep the latest transfer visible even if its peer disappears from discovery.
     val sendPeers: List<Peer> get() {
@@ -110,6 +115,9 @@ class AppBridge(initialDeviceType: Int = 0) {
             "sharePreparation" -> (event["preparing"] as? JsonPrimitive)?.booleanOrNull?.let { sharePreparing = it }
             "onboarding" -> (event["show"] as? JsonPrimitive)?.booleanOrNull?.let { onboarding = it }
             "accessibility" -> (event["reduceMotion"] as? JsonPrimitive)?.booleanOrNull?.let { reduceMotion = it }
+            "navigate" -> event.string("screen").takeIf { it in setOf("receive", "send") }?.let {
+                navigationRequest = NavigationRequest(it, ++navigationSerial)
+            }
             "selectionThumbnail" -> {
                 val urls = event.array("urls").map { (it as? JsonPrimitive)?.contentOrNull }
                 if (selection.isNotEmpty() && urls == selection.map { it.url }) {
@@ -173,6 +181,10 @@ class AppBridge(initialDeviceType: Int = 0) {
     fun selectTab(receive: Boolean) {
         command(if (receive) "stopDiscovery" else "stopReceiving")
         command(if (receive) "startReceiving" else "startDiscovery")
+    }
+
+    fun consumeNavigation(request: NavigationRequest) {
+        if (navigationRequest == request) navigationRequest = null
     }
 
     fun clearSelection() { selection = emptyList(); selectionThumbnail = "" }

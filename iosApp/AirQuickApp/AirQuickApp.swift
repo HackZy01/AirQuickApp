@@ -53,6 +53,11 @@ struct ComposeScreen: UIViewControllerRepresentable {
                 bridge.update(json: #"{"type":"onboarding","show":true}"#)
             }
             sendAccessibility()
+            MainActor.assumeIsolated {
+                AirQuickNavigation.shared.attach { [weak self] screen in
+                    self?.bridge.update(json: AirQuickNavigation.eventJSON(screen))
+                }
+            }
             AirQuickTransport.shared.onEvent = { [weak self] json in
                 DispatchQueue.main.async {
                     self?.wakeLock.update(json)

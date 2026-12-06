@@ -82,6 +82,14 @@ fun AirQuickApp(bridge: AppBridge) {
     LaunchedEffect(bridge.onboarding) {
         if (!bridge.onboarding) { bridge.command("status"); bridge.command("listDownloads") }
     }
+    LaunchedEffect(bridge.navigationRequest) {
+        val request = bridge.navigationRequest ?: return@LaunchedEffect
+        tab = request.tab
+        page = "main"
+        menu = false
+        help = false
+        bridge.consumeNavigation(request)
+    }
     LaunchedEffect(tab, page, bridge.onboarding) {
         if (bridge.onboarding) return@LaunchedEffect
         if (page == "main") {

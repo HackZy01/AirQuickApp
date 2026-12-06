@@ -50,6 +50,25 @@ class AppBridgeTest {
         assertEquals("", bridge.selectionThumbnail)
     }
 
+    @Test fun navigationEventsRequestOnlyReceiveOrSendAndAreConsumedOnce() {
+        val bridge = AppBridge()
+        bridge.update("""{"type":"navigate","screen":"logs"}""")
+        bridge.update("""{"type":"navigate"}""")
+        assertNull(bridge.navigationRequest)
+        bridge.update("""{"type":"navigate","screen":"send"}""")
+        val send = bridge.navigationRequest
+        assertEquals("send", send?.tab)
+        bridge.update("""{"type":"navigate","screen":"receive"}""")
+        val receive = bridge.navigationRequest
+        assertEquals("receive", receive?.tab)
+        bridge.consumeNavigation(send!!)
+        assertEquals(receive, bridge.navigationRequest)
+        bridge.consumeNavigation(receive!!)
+        assertNull(bridge.navigationRequest)
+        bridge.update("""{"type":"navigate","screen":"receive"}""")
+        assertTrue(bridge.navigationRequest!!.serial > receive.serial)
+    }
+
     @Test fun eventsKeepCodesAndNamesUntranslated() {
         val bridge = AppBridge()
         bridge.update("""{"type":"error","code":"permission_denied"}""")

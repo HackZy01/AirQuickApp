@@ -32,6 +32,8 @@ targets:
           - Transport/AirQuickTransport.swift
           - Transport/AirQuickThumbnails.swift
           - Resources/**
+        excludes:
+          - Resources/*.lproj/AppShortcuts.strings
       - ../AirQuickCore/Sources/AirQuickCore
     dependencies:
       - sdk: NetworkExtension.framework
@@ -66,6 +68,33 @@ targets:
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
         TARGETED_DEVICE_FAMILY: '1,2'
+  AirQuickControls:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: '18.0'
+    sources:
+      - AirQuickControls
+      - path: AirQuickApp
+        includes:
+          - Intents/AirQuickScreenIntents.swift
+          - Resources/*.lproj/Localizable.strings
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: AppIntents.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yyyywaiwai.AirQuickApp.Controls
+        PRODUCT_NAME: AirQuickControls
+        APPLICATION_EXTENSION_API_ONLY: YES
+        INFOPLIST_FILE: AirQuickControls/Info.plist
+        CODE_SIGN_ENTITLEMENTS: AirQuickControls/AirQuickControls.entitlements
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: FZ35ZF3CZV
+        SWIFT_VERSION: '5.0'
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) AIRQUICK_CONTROLS_EXTENSION'
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        TARGETED_DEVICE_FAMILY: '1,2'
   AirQuickApp:
     type: application
     platform: iOS
@@ -74,6 +103,7 @@ targets:
       - ../AirQuickCore/Sources/AirQuickCore
     dependencies:
       - target: AirQuickShareExtension
+      - target: AirQuickControls
       - sdk: BackgroundTasks.framework
       - sdk: NetworkExtension.framework
       - sdk: Photos.framework
