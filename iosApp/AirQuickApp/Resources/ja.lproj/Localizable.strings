@@ -7,3 +7,15 @@
 "background_transfer_title" = "AirQuickApp の転送";
 "background_transfer_subtitle" = "ファイルを送受信しています";
 "log_export_failed" = "ログを書き出せませんでした。";
+
+/* App Intents and Control Center controls */
+"Receive" = "受信";
+"Send" = "送信";
+"Screen" = "画面";
+"Open AirQuickApp Screen" = "AirQuickApp の画面を開く";
+"Opens AirQuickApp on the Receive or Send screen." = "AirQuickApp を受信画面または送信画面で開きます。";
+"Open ${target} screen" = "${target}画面を開く";
+"Receive with AirQuickApp" = "AirQuickApp で受信";
+"Opens AirQuickApp ready to receive files." = "AirQuickApp を開いてファイルの受信を待機します。";
+"Send with AirQuickApp" = "AirQuickApp で送信";
+"Opens AirQuickApp on the Send screen." = "AirQuickApp を送信画面で開きます。";
