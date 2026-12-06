@@ -485,10 +485,10 @@ private fun SendContent(bridge: AppBridge, shareMode: Boolean = false) {
             if (!shareMode) {
                 Spacer(Modifier.height(20.dp))
                 Crossfade(targetState = bridge.selection.isEmpty(), modifier = Modifier.fillMaxWidth(), animationSpec = aqEffects(), label = "actions") { noSelection ->
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                         if (noSelection) {
-                            Button(onClick = { bridge.command("selectPhotos") }, modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) { QIcon("photo", null, 18, MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(ButtonDefaults.IconSpacing)); Text(stringResource(Res.string.select_photos), textAlign = TextAlign.Center) }
-                            Button(onClick = { bridge.command("selectFiles") }, modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) { QIcon("file", null, 18, MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(ButtonDefaults.IconSpacing)); Text(stringResource(Res.string.select_files), textAlign = TextAlign.Center) }
+                            Button(onClick = { bridge.command("selectPhotos") }, modifier = Modifier.weight(1f, fill = false).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) { QIcon("photo", null, 18, MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(ButtonDefaults.IconSpacing)); Text(stringResource(Res.string.select_photos), textAlign = TextAlign.Center) }
+                            Button(onClick = { bridge.command("selectFiles") }, modifier = Modifier.weight(1f, fill = false).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) { QIcon("file", null, 18, MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(ButtonDefaults.IconSpacing)); Text(stringResource(Res.string.select_files), textAlign = TextAlign.Center) }
                         } else TextButton(onClick = { bridge.clearSelection() }) { QIcon("delete", null, 20, MaterialTheme.colorScheme.primary); Spacer(Modifier.width(8.dp)); Text(stringResource(Res.string.remove_files), fontSize = 16.sp) }
                     }
                 }
@@ -894,7 +894,7 @@ private fun Settings(bridge: AppBridge, openLicenses: () -> Unit) {
         Column(Modifier.padding(20.dp)) {
             Text(stringResource(Res.string.media_destination), Modifier.padding(bottom = 8.dp), fontSize = 17.sp)
             listOf("photos" to stringResource(Res.string.photo_library), "app" to stringResource(Res.string.in_app)).forEach { (value, label) ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = bridge.mediaSaveDestination == value, role = Role.RadioButton, onClick = { bridge.requestMediaSaveDestination(value) }), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).selectable(selected = bridge.mediaSaveDestination == value, role = Role.RadioButton, onClick = { bridge.requestMediaSaveDestination(value) }), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = bridge.mediaSaveDestination == value, onClick = null)
                     Text(label, Modifier.padding(start = 12.dp), fontSize = 14.sp)
                 }
