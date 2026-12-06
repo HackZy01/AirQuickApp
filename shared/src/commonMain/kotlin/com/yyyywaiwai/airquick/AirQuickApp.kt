@@ -30,6 +30,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
@@ -79,6 +80,8 @@ private val DarkColors = darkColorScheme(
 fun AirQuickApp(bridge: AppBridge) {
     var tab by rememberSaveable { mutableStateOf("receive") }
     var page by rememberSaveable { mutableStateOf("main") }
+    // Edge swipe (iOS) / system back (Android): leave Settings, Downloads and Licenses like the toolbar back button.
+    BackHandler(enabled = page != "main") { page = if (page == "licenses") "settings" else "main" }
     var menu by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(false) }
     LaunchedEffect(bridge.onboarding) {
