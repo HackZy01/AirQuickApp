@@ -36,9 +36,9 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.layout.ContentScale
 import org.jetbrains.skia.Image as SkiaImage
 import kotlin.io.encoding.Base64
 import androidx.compose.ui.graphics.Color
@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yyyywaiwai.airquick.resources.*
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.pluralStringResource
@@ -80,12 +81,20 @@ private val DarkColors = darkColorScheme(
 fun AirQuickApp(bridge: AppBridge) {
     var tab by rememberSaveable { mutableStateOf("receive") }
     var page by rememberSaveable { mutableStateOf("main") }
-    // Edge swipe (iOS) / system back (Android): leave Settings, Downloads and Licenses like the toolbar back button.
-    BackHandler(enabled = page != "main") { page = if (page == "licenses") "settings" else "main" }
     var menu by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(false) }
+    // Edge swipe (iOS) / system back (Android): leave Settings, Downloads and Licenses like the toolbar back button.
+    BackHandler(enabled = page != "main") { page = if (page == "licenses") "settings" else "main" }
     LaunchedEffect(bridge.onboarding) {
         if (!bridge.onboarding) { bridge.command("status"); bridge.command("listDownloads") }
+    }
+    LaunchedEffect(bridge.navigationRequest) {
+        val request = bridge.navigationRequest ?: return@LaunchedEffect
+        tab = request.tab
+        page = "main"
+        menu = false
+        help = false
+        bridge.consumeNavigation(request)
     }
     LaunchedEffect(tab, page, bridge.onboarding) {
         if (bridge.onboarding) return@LaunchedEffect
@@ -183,13 +192,13 @@ fun AirQuickApp(bridge: AppBridge) {
                         }
                         AnimatedVisibility(visible = page == "main", enter = aqSlideBarIn(), exit = aqSlideBarOut()) {
                             if (wide) ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, windowInsets = WindowInsets(0, 0, 0, 0), arrangement = ShortNavigationBarArrangement.Centered) {
-                                ShortNavigationBarItem(iconPosition = NavigationItemIconPosition.Start, selected = tab == "receive", onClick = { tab = "receive" }, icon = { Crossfade(tab == "receive", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "download" else "download_outline", stringResource(Res.string.receive), 26) } }, label = { Text(stringResource(Res.string.receive), fontSize = 14.sp) })
-                                ShortNavigationBarItem(iconPosition = NavigationItemIconPosition.Start, selected = tab == "send", onClick = { tab = "send" }, icon = { Crossfade(tab == "send", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "upload" else "upload_outline", stringResource(Res.string.send), 26) } }, label = { Text(stringResource(Res.string.send), fontSize = 14.sp) })
-                                ShortNavigationBarItem(iconPosition = NavigationItemIconPosition.Start, selected = tab == "logs", onClick = { tab = "logs" }, icon = { Crossfade(tab == "logs", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "logs" else "logs_outline", stringResource(Res.string.logs), 26) } }, label = { Text(stringResource(Res.string.logs), fontSize = 14.sp) })
+                                NavTabs.forEach { t ->
+                                    ShortNavigationBarItem(iconPosition = NavigationItemIconPosition.Start, selected = tab == t.key, onClick = { tab = t.key }, icon = { NavTabIcon(t, tab == t.key) }, label = { Text(stringResource(t.label), fontSize = 14.sp) })
+                                }
                             } else NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp, windowInsets = WindowInsets(0, 0, 0, 0)) {
-                                NavigationBarItem(selected = tab == "receive", onClick = { tab = "receive" }, icon = { Crossfade(tab == "receive", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "download" else "download_outline", stringResource(Res.string.receive), 26) } }, label = { Text(stringResource(Res.string.receive), fontSize = 14.sp) })
-                                NavigationBarItem(selected = tab == "send", onClick = { tab = "send" }, icon = { Crossfade(tab == "send", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "upload" else "upload_outline", stringResource(Res.string.send), 26) } }, label = { Text(stringResource(Res.string.send), fontSize = 14.sp) })
-                                NavigationBarItem(selected = tab == "logs", onClick = { tab = "logs" }, icon = { Crossfade(tab == "logs", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "logs" else "logs_outline", stringResource(Res.string.logs), 26) } }, label = { Text(stringResource(Res.string.logs), fontSize = 14.sp) })
+                                NavTabs.forEach { t ->
+                                    NavigationBarItem(selected = tab == t.key, onClick = { tab = t.key }, icon = { NavTabIcon(t, tab == t.key) }, label = { Text(stringResource(t.label), fontSize = 14.sp) })
+                                }
                             }
                         }
                     }
@@ -198,6 +207,19 @@ fun AirQuickApp(bridge: AppBridge) {
             AppDialogs(bridge, help) { help = false }
         }
     }
+}
+
+private class NavTab(val key: String, val filledIcon: String, val outlineIcon: String, val label: StringResource)
+
+private val NavTabs = listOf(
+    NavTab("receive", "download", "download_outline", Res.string.receive),
+    NavTab("send", "upload", "upload_outline", Res.string.send),
+    NavTab("logs", "logs", "logs_outline", Res.string.logs),
+)
+
+@Composable
+private fun NavTabIcon(tab: NavTab, selected: Boolean) {
+    Crossfade(selected, animationSpec = aqEffects()) { isSelected -> QIcon(if (isSelected) tab.filledIcon else tab.outlineIcon, stringResource(tab.label), 26) }
 }
 
 private fun pageDepth(page: String): Int = when (page) { "main" -> 0; "licenses" -> 2; else -> 1 }
