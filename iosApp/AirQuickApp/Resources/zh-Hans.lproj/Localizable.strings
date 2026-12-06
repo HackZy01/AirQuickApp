@@ -7,3 +7,15 @@
 "background_transfer_title" = "AirQuickApp 传输";
 "background_transfer_subtitle" = "正在发送和接收文件";
 "log_export_failed" = "未能导出日志。";
+
+/* App Intents and Control Center controls */
+"Receive" = "接收";
+"Send" = "发送";
+"Screen" = "界面";
+"Open AirQuickApp Screen" = "打开 AirQuickApp 界面";
+"Opens AirQuickApp on the Receive or Send screen." = "在接收或发送界面打开 AirQuickApp。";
+"Open ${target} screen" = "打开${target}界面";
+"Receive with AirQuickApp" = "用 AirQuickApp 接收";
+"Opens AirQuickApp ready to receive files." = "打开 AirQuickApp 并等待接收文件。";
+"Send with AirQuickApp" = "用 AirQuickApp 发送";
+"Opens AirQuickApp on the Send screen." = "在发送界面打开 AirQuickApp。";

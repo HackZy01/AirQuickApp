@@ -1,0 +1,4 @@
+"Receive files with ${applicationName}" = "${applicationName}でファイルを受信";
+"Open ${applicationName} receive screen" = "${applicationName}の受信画面を開く";
+"Send files with ${applicationName}" = "${applicationName}でファイルを送信";
+"Open ${applicationName} send screen" = "${applicationName}の送信画面を開く";

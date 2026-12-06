@@ -8,13 +8,13 @@ import os
 
 private let appLog = OSLog(subsystem: "com.yyyywaiwai.AirQuickApp", category: "app")
 
+// If a legacy icon is set on 26+, revert it, if it isn't set on 16-18, set it
 @MainActor
 private func syncAppIconToOS() {
     let app = UIApplication.shared
     guard app.supportsAlternateIcons else { return }
 
     if #available(iOS 26, *) {
-        // Upgraded from iOS 18 with the legacy icon still set: go back to the primary (.icon).
         if app.alternateIconName != nil { app.setAlternateIconName(nil) }
     } else if app.alternateIconName != "AppIconLegacy" {
         app.setAlternateIconName("AppIconLegacy")
@@ -66,6 +66,11 @@ struct ComposeScreen: UIViewControllerRepresentable {
                 bridge.update(json: #"{"type":"onboarding","show":true}"#)
             }
             sendAccessibility()
+            MainActor.assumeIsolated {
+                AirQuickNavigation.shared.attach { [weak self] screen in
+                    self?.bridge.update(json: AirQuickNavigation.eventJSON(screen))
+                }
+            }
             AirQuickTransport.shared.onEvent = { [weak self] json in
                 DispatchQueue.main.async {
                     self?.wakeLock.update(json)

@@ -7,3 +7,15 @@
 "background_transfer_title" = "AirQuickApp transfer";
 "background_transfer_subtitle" = "Sending and receiving files";
 "log_export_failed" = "Could not export logs";
+
+/* App Intents and Control Center controls */
+"Receive" = "Receive";
+"Send" = "Send";
+"Screen" = "Screen";
+"Open AirQuickApp Screen" = "Open AirQuickApp Screen";
+"Opens AirQuickApp on the Receive or Send screen." = "Opens AirQuickApp on the Receive or Send screen.";
+"Open ${target} screen" = "Open ${target} screen";
+"Receive with AirQuickApp" = "Receive with AirQuickApp";
+"Opens AirQuickApp ready to receive files." = "Opens AirQuickApp ready to receive files.";
+"Send with AirQuickApp" = "Send with AirQuickApp";
+"Opens AirQuickApp on the Send screen." = "Opens AirQuickApp on the Send screen.";
