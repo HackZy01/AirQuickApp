@@ -1,0 +1,9 @@
+"file_read_failed" = "Nie udało się odczytać plików";
+"file_count_limit" = "Wybierz od 1 do 1024 plików.";
+"file_size_limit" = "Wybierz pojedyncze pliki (bez folderów), łącznie do 4 GB.";
+"not_enough_space" = "Za mało wolnego miejsca.";
+"file_changed" = "Rozmiar pliku zmienił się podczas kopiowania.";
+"ok" = "OK";
+"background_transfer_title" = "Transfer AirQuickApp";
+"background_transfer_subtitle" = "Wysyłanie i odbieranie plików";
+"log_export_failed" = "Nie udało się wyeksportować logów";
