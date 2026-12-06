@@ -403,7 +403,7 @@ private fun IncomingCard(transfer: Transfer, bridge: AppBridge, openDownloads: (
                     "finished" -> Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
                         Spacer(Modifier.height(0.dp))
                         val photoMessages = photoSaveMessages(transfer)
-                        if (photoMessages.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (photoMessages.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             photoMessages.forEach { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp) }
                         }
                         transfer.urls.filter { it.startsWith("https://", true) || it.startsWith("http://", true) }.forEach { url ->
@@ -893,7 +893,7 @@ private val SettingsInnerCorner = 4.dp
 
 @Composable
 private fun SettingsGroup(vararg entries: SettingsEntry) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         entries.forEachIndexed { index, entry ->
             val top = if (index == 0) SettingsOuterCorner else SettingsInnerCorner
             val bottom = if (index == entries.lastIndex) SettingsOuterCorner else SettingsInnerCorner
