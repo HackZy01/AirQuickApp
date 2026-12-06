@@ -485,10 +485,10 @@ private fun SendContent(bridge: AppBridge, shareMode: Boolean = false) {
             if (!shareMode) {
                 Spacer(Modifier.height(20.dp))
                 Crossfade(targetState = bridge.selection.isEmpty(), modifier = Modifier.fillMaxWidth(), animationSpec = aqEffects(), label = "actions") { noSelection ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (noSelection) {
-                            Button(onClick = { bridge.command("selectPhotos") }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) { QIcon("photo", null, 18, MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(2.dp)); Text(stringResource(Res.string.select_photos)) }
-                            Button(onClick = { bridge.command("selectFiles") }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) { QIcon("file", null, 18, MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(2.dp)); Text(stringResource(Res.string.select_files)) }
+                            Button(onClick = { bridge.command("selectPhotos") }, modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) { QIcon("photo", null, 18, MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(ButtonDefaults.IconSpacing)); Text(stringResource(Res.string.select_photos), textAlign = TextAlign.Center) }
+                            Button(onClick = { bridge.command("selectFiles") }, modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) { QIcon("file", null, 18, MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(ButtonDefaults.IconSpacing)); Text(stringResource(Res.string.select_files), textAlign = TextAlign.Center) }
                         } else TextButton(onClick = { bridge.clearSelection() }) { QIcon("delete", null, 20, MaterialTheme.colorScheme.primary); Spacer(Modifier.width(8.dp)); Text(stringResource(Res.string.remove_files), fontSize = 16.sp) }
                     }
                 }
@@ -892,14 +892,14 @@ private fun Settings(bridge: AppBridge, openLicenses: () -> Unit) {
     }
     Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
         Column(Modifier.padding(20.dp)) {
-            Text(stringResource(Res.string.media_destination), fontSize = 17.sp)
+            Text(stringResource(Res.string.media_destination), Modifier.padding(bottom = 8.dp), fontSize = 17.sp)
             listOf("photos" to stringResource(Res.string.photo_library), "app" to stringResource(Res.string.in_app)).forEach { (value, label) ->
-                Row(Modifier.fillMaxWidth().selectable(selected = bridge.mediaSaveDestination == value, role = Role.RadioButton, onClick = { bridge.requestMediaSaveDestination(value) }), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = bridge.mediaSaveDestination == value, role = Role.RadioButton, onClick = { bridge.requestMediaSaveDestination(value) }), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = bridge.mediaSaveDestination == value, onClick = null)
-                    Text(label, Modifier.padding(start = 8.dp), fontSize = 14.sp)
+                    Text(label, Modifier.padding(start = 12.dp), fontSize = 14.sp)
                 }
             }
-            Text(stringResource(Res.string.media_destination_description), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(Res.string.media_destination_description), Modifier.padding(top = 8.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
