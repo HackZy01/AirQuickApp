@@ -134,8 +134,8 @@ fun AirQuickApp(bridge: AppBridge) {
                             Box {
                                 IconButton(onClick = { menu = true }) { QIcon("more", stringResource(Res.string.more_options)) }
                                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                    DropdownMenuItem(text = { Text(stringResource(Res.string.settings)) }, onClick = { menu = false; page = "settings" })
-                                    DropdownMenuItem(text = { Text(stringResource(Res.string.downloads)) }, onClick = { menu = false; page = "downloads"; bridge.command("listDownloads") })
+                                    DropdownMenuItem(text = { Text(stringResource(Res.string.settings)) }, leadingIcon = { QIcon("settings", null, 24) }, onClick = { menu = false; page = "settings" })
+                                    DropdownMenuItem(text = { Text(stringResource(Res.string.downloads)) }, leadingIcon = { QIcon("download_outline", null, 24) }, onClick = { menu = false; page = "downloads"; bridge.command("listDownloads") })
                                 }
                             }
                         }
@@ -400,7 +400,7 @@ private fun IncomingCard(transfer: Transfer, bridge: AppBridge, openDownloads: (
                     "finished" -> Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
                         Spacer(Modifier.height(0.dp))
                         val photoMessages = photoSaveMessages(transfer)
-                        if (photoMessages.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (photoMessages.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             photoMessages.forEach { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp) }
                         }
                         transfer.urls.filter { it.startsWith("https://", true) || it.startsWith("http://", true) }.forEach { url ->
@@ -896,7 +896,7 @@ private fun SettingsGroup(vararg entries: SettingsEntry) {
             val bottom = if (index == entries.lastIndex) SettingsOuterCorner else SettingsInnerCorner
             val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
             val body: @Composable () -> Unit = {
-                Column(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically), content = entry.content)
+                Column(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically), content = entry.content)
             }
             val onClick = entry.onClick
             if (onClick != null) Surface(onClick = onClick, shape = shape, color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth(), content = body)
@@ -983,6 +983,7 @@ internal fun QIcon(kind: String, label: String?, size: Int = 24, color: Color = 
         "delete" -> Res.drawable.qs_delete
         "download" -> Res.drawable.qs_download_filled
         "download_outline" -> Res.drawable.qs_download_outline
+        "settings" -> Res.drawable.qs_settings
         "upload" -> Res.drawable.qs_upload_filled
         "upload_outline" -> Res.drawable.qs_upload_outline
         "logs" -> Res.drawable.qs_logs_filled
