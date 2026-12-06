@@ -22,11 +22,11 @@
     <string name="sharing_failed">Udostępnianie nie powiodło się</string>
     <string name="sharing_cancelled">Anulowano udostępnianie</string>
     <string name="cancelling_share">Anulowanie udostępniania…</string>
-    <string name="starting_receive">Starting to receive…</string>
+    <string name="starting_receive">Rozpoczynanie odbioru…</string>
     <string name="saving_photos">Zapisywanie w Zdjęciach…</string>
     <string name="receiving">Odbieranie…</string>
     <string name="close">Zamknij</string>
-    <string name="sharing_request">Sharing request</string>
+    <string name="sharing_request">Prośba o udostępnienie</string>
     <string name="check_pin">Upewnij się, że kod PIN jest taki sam na obu urządzeniach.</string>
     <string name="decline">Odrzuć</string>
     <string name="accept">Akceptuj</string>
@@ -181,7 +181,7 @@
     <plurals name="delete_all_downloads_message">
         <item quantity="one">Usunąć %1$d plik zapisany w tej aplikacji? Tego nie da się cofnąć.</item>
         <item quantity="few">Usunąć wszystkie %1$d pliki zapisane w tej aplikacji? Tego nie da się cofnąć.</item>
-        <item quantity="many">Usunąć wszystkie %1$d plików zapisanych w tej aplikacji? Tego nie da się cofnąć.</item>
+        <item quantity="many">Usunąć wszystkie pliki zapisane w tej aplikacji (%1$d)? Tego nie da się cofnąć.</item>
         <item quantity="other">Usunąć %1$d pliku zapisanego w tej aplikacji? Tego nie da się cofnąć.</item>
     </plurals>
 </resources>

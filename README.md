@@ -15,7 +15,7 @@ This is not an official Google app. Google account integration and QR code shari
 | iOS | 16.0 or later |
 | Version | 1.0.0 (build 14) |
 | Devices | arm64; arm64 Simulator only (no x86_64 Simulator) |
-| Languages | English (default), Japanese, Simplified Chinese — follows the iOS language; no in-app switch |
+| Languages | English (default), Japanese, Simplified Chinese, Polish. Follows the iOS language; no in-app switch |
 | Appearance | Light/dark follows iOS |
 
 ## Screenshots
