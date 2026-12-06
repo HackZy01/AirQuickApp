@@ -35,8 +35,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.layout.ContentScale
 import org.jetbrains.skia.Image as SkiaImage
 import kotlin.io.encoding.Base64
@@ -102,8 +100,6 @@ fun AirQuickApp(bridge: AppBridge) {
         }
     }
     val mainScroll = rememberScrollState()
-    // Material adaptive default: rail when width >= 600dp and height >= 480dp, otherwise the bottom bar.
-    val wide = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.let { it.width.toDp() >= 600.dp && it.height.toDp() >= 480.dp } }
     MaterialExpressiveTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
         CompositionLocalProvider(LocalReduceMotion provides bridge.reduceMotion) {
             val onboardingTransition = aqOnboardingTransition()
@@ -111,13 +107,7 @@ fun AirQuickApp(bridge: AppBridge) {
             AnimatedContent(targetState = bridge.onboarding, transitionSpec = { onboardingTransition }, label = "onboarding") { shown ->
                 if (shown) OnboardingScreen(bridge.deviceType) { bridge.completeOnboarding() }
                 else Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                    if (wide && page == "main") NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer, windowInsets = WindowInsets(0, 0, 0, 0)) {
-                            NavigationRailItem(selected = tab == "receive", onClick = { tab = "receive" }, icon = { Crossfade(tab == "receive", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "download" else "download_outline", stringResource(Res.string.receive), 26) } }, label = { Text(stringResource(Res.string.receive), fontSize = 14.sp) })
-                            NavigationRailItem(selected = tab == "send", onClick = { tab = "send" }, icon = { Crossfade(tab == "send", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "upload" else "upload_outline", stringResource(Res.string.send), 26) } }, label = { Text(stringResource(Res.string.send), fontSize = 14.sp) })
-                            NavigationRailItem(selected = tab == "logs", onClick = { tab = "logs" }, icon = { Crossfade(tab == "logs", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "logs" else "logs_outline", stringResource(Res.string.logs), 26) } }, label = { Text(stringResource(Res.string.logs), fontSize = 14.sp) })
-                    }
-                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                         Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             AnimatedVisibility(
                                 visible = page != "main",
@@ -184,14 +174,13 @@ fun AirQuickApp(bridge: AppBridge) {
                                 }
                             }
                         }
-                        AnimatedVisibility(visible = page == "main" && !wide, enter = aqSlideBarIn(), exit = aqSlideBarOut()) {
+                        AnimatedVisibility(visible = page == "main", enter = aqSlideBarIn(), exit = aqSlideBarOut()) {
                             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp, windowInsets = WindowInsets(0, 0, 0, 0)) {
                                 NavigationBarItem(selected = tab == "receive", onClick = { tab = "receive" }, icon = { Crossfade(tab == "receive", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "download" else "download_outline", stringResource(Res.string.receive), 26) } }, label = { Text(stringResource(Res.string.receive), fontSize = 14.sp) })
                                 NavigationBarItem(selected = tab == "send", onClick = { tab = "send" }, icon = { Crossfade(tab == "send", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "upload" else "upload_outline", stringResource(Res.string.send), 26) } }, label = { Text(stringResource(Res.string.send), fontSize = 14.sp) })
                                 NavigationBarItem(selected = tab == "logs", onClick = { tab = "logs" }, icon = { Crossfade(tab == "logs", animationSpec = aqEffects()) { selected -> QIcon(if (selected) "logs" else "logs_outline", stringResource(Res.string.logs), 26) } }, label = { Text(stringResource(Res.string.logs), fontSize = 14.sp) })
                             }
                         }
-                    }
                     }
                 }
             }
