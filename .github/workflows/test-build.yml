@@ -1,6 +1,9 @@
 name: Build IPA
 
 on:
+  push:
+    branches: [testing-old-icon]
+  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -10,8 +13,9 @@ concurrency:
 jobs:
   ipa:
     name: Unsigned IPA
-    # Icon Composer (.icon) needs Xcode 26, which needs a macOS 26 runner.
-    runs-on: macos-latest
+    # The app calls iOS 27 APIs (BGTaskScheduler.submitTaskRequest), so it needs the Xcode 27 SDK.
+    # "xcode-27" is GitHub's runner label for the macOS image with Xcode 27 (GA since Oct 2026).
+    runs-on: xcode-27
     timeout-minutes: 90
 
     steps:
@@ -22,7 +26,7 @@ jobs:
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: latest-stable
+          xcode-version: 27.x
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -51,6 +55,7 @@ jobs:
         run: brew install xcodegen
 
       - name: Build for device (unsigned)
+        shell: bash # GitHub's "bash" shell enables pipefail, so a failed xcodebuild fails this step despite "| tee"
         env:
           DESTINATION: generic/platform=iOS
         # Extra args are forwarded to xcodebuild by scripts/build.sh.
@@ -69,6 +74,11 @@ jobs:
         run: |
           app=$(find ~/Library/Developer/Xcode/DerivedData -type d -name 'AirQuickApp.app' -path '*Debug-iphoneos*' | head -n 1)
           test -n "$app" || { echo "::error::Device build of AirQuickApp.app not found"; exit 1; }
+          # Refuse to package a half-built bundle.
+          test -f "$app/Info.plist" || { echo "::error::$app has no Info.plist (build did not finish)"; exit 1; }
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
+          test -f "$app/$exe" || { echo "::error::Executable $exe missing from $app"; exit 1; }
+          ls "$app/PlugIns" | grep -q '\.appex$' || { echo "::error::Share extension (.appex) missing from PlugIns"; exit 1; }
           mkdir -p ipa/Payload
           cp -R "$app" ipa/Payload/
           (cd ipa && zip -qry ../AirQuickApp-unsigned.ipa Payload)
