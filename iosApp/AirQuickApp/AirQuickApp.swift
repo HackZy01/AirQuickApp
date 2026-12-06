@@ -8,6 +8,19 @@ import os
 
 private let appLog = OSLog(subsystem: "com.yyyywaiwai.AirQuickApp", category: "app")
 
+@MainActor
+private func syncAppIconToOS() {
+    let app = UIApplication.shared
+    guard app.supportsAlternateIcons else { return }
+
+    if #available(iOS 26, *) {
+        // Upgraded from iOS 18 with the legacy icon still set: go back to the primary (.icon).
+        if app.alternateIconName != nil { app.setAlternateIconName(nil) }
+    } else if app.alternateIconName != "AppIconLegacy" {
+        app.setAlternateIconName("AppIconLegacy")
+    }
+}
+
 @main
 struct AirQuickApp: App {
     init() {
@@ -69,7 +82,7 @@ struct ComposeScreen: UIViewControllerRepresentable {
         }
 
         @objc private func willResignActive() { wakeLock.isActive = false; updateIdleTimer() }
-        @objc private func didBecomeActive() { wakeLock.isActive = true; updateIdleTimer() }
+        @objc private func didBecomeActive() { wakeLock.isActive = true; updateIdleTimer(); Task { @MainActor in syncAppIconToOS() } }
         @objc private func didEnterBackground() { wakeLock.background(); updateIdleTimer() }
         @objc private func reduceMotionChanged() { sendAccessibility() }
 
