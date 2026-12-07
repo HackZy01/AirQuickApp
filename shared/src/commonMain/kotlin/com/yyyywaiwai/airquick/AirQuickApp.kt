@@ -15,6 +15,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.*
@@ -166,20 +167,28 @@ fun AirQuickApp(bridge: AppBridge) {
                         Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             AnimatedVisibility(
                                 visible = page != "main",
-                                enter = expandHorizontally(aqSpatial(), expandFrom = Alignment.End) + fadeIn(aqEffects()),
-                                exit = shrinkHorizontally(aqSpatial(), shrinkTowards = Alignment.End) + fadeOut(aqEffects()),
+                                enter = expandHorizontally(aqSpatial(), expandFrom = Alignment.End, clip = false) + fadeIn(aqEffects()),
+                                exit = shrinkHorizontally(aqSpatial(), shrinkTowards = Alignment.End, clip = false) + fadeOut(aqEffects()),
                             ) {
                                 IconButton(onClick = {
                                     page = if (page == "licenses") "settings" else "main"
                                 }, modifier = Modifier.padding(end = 20.dp).size(40.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)) { QIcon("back", stringResource(Res.string.back)) }
                             }
-                            Crossfade(
-                                targetState = when (page) { "downloads" -> stringResource(Res.string.downloads); "settings" -> stringResource(Res.string.settings); "licenses" -> stringResource(Res.string.licenses); else -> "AirQuickApp" },
+                            // The title follows the page transition: it crossfades going forward and, going back, slides
+                            // and fades with the swipe like an iOS navigation title.
+                            val titleForward = fadeIn(aqEffects()) togetherWith fadeOut(aqEffects())
+                            val titleBack = if (LocalReduceMotion.current) titleForward else
+                                (fadeIn(tween(IosBackDurationMs, easing = LinearEasing)) + slideInHorizontally(tween(IosBackDurationMs, easing = LinearEasing)) { -it / 2 }) togetherWith
+                                    (fadeOut(tween(IosBackDurationMs, easing = LinearEasing)) + slideOutHorizontally(tween(IosBackDurationMs, easing = LinearEasing)) { it / 2 })
+                            pageTransition.AnimatedContent(
                                 modifier = Modifier.weight(1f),
-                                animationSpec = aqEffects(),
-                            ) { title ->
-                                Text(title, fontSize = 23.sp, fontWeight = FontWeight.Medium,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                transitionSpec = { if (pageDepth(targetState) > pageDepth(initialState)) titleForward else titleBack },
+                                contentAlignment = Alignment.CenterStart,
+                            ) { shownPage ->
+                                Text(
+                                    when (shownPage) { "downloads" -> stringResource(Res.string.downloads); "settings" -> stringResource(Res.string.settings); "licenses" -> stringResource(Res.string.licenses); else -> "AirQuickApp" },
+                                    fontSize = 23.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
                             }
                             IconButton(onClick = { help = true }) { QIcon("help", stringResource(Res.string.help)) }
                             Box {
