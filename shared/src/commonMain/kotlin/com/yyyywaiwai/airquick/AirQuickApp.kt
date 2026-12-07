@@ -180,7 +180,6 @@ fun AirQuickApp(bridge: AppBridge) {
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                             pageTransition.AnimatedContent(
                                 transitionSpec = { if (pageDepth(targetState) > pageDepth(initialState)) axisForward else iosBack },
-                                label = "page",
                             ) { shownPage ->
                                 // The page underneath a back transition is dimmed and fades in as it is revealed.
                                 val underneath = pageDepth(shownPage) < pageDepth(pageTransition.currentState) && !bridge.reduceMotion
