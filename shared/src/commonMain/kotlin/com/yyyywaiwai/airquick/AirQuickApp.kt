@@ -181,8 +181,8 @@ fun AirQuickApp(bridge: AppBridge) {
                             pageTransition.AnimatedContent(
                                 transitionSpec = { if (pageDepth(targetState) > pageDepth(initialState)) axisForward else iosBack },
                             ) { shownPage ->
-                                // Going back, each page is an opaque sheet (so the page underneath is not seen through the
-                                // one being dragged away) and the page underneath is dimmed, fading in as it is revealed.
+                                // Sub-pages are opaque sheets (so the page underneath is not seen through the one being
+                                // dragged away) and the page underneath is dimmed, fading in as it is revealed.
                                 // All of this is read in the draw phase, so a swipe doesn't recompose the pages.
                                 val sheet = MaterialTheme.colorScheme.background
                                 val reduced = bridge.reduceMotion
@@ -190,10 +190,10 @@ fun AirQuickApp(bridge: AppBridge) {
                                     if (state == EnterExitState.PreEnter) IosBackScrimAlpha else 0f
                                 }
                                 Box(Modifier.fillMaxSize().drawWithContent {
-                                    val goingBack = pageDepth(pageTransition.targetState) < pageDepth(pageTransition.currentState)
-                                    if (goingBack) drawRect(sheet)
+                                    // Every sub-page is always an opaque sheet, whichever transition state we are in.
+                                    if (pageDepth(shownPage) > 0) drawRect(sheet)
                                     drawContent()
-                                    if (goingBack && !reduced && pageDepth(shownPage) < pageDepth(pageTransition.currentState) && scrim > 0f) {
+                                    if (!reduced && pageDepth(shownPage) < pageDepth(pageTransition.currentState) && scrim > 0f) {
                                         drawRect(Color.Black.copy(alpha = scrim))
                                     }
                                 }, contentAlignment = Alignment.TopCenter) {
