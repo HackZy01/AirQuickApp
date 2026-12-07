@@ -94,20 +94,33 @@ fun AirQuickApp(bridge: AppBridge) {
     val pageTransitionState = remember { SeekableTransitionState(page) }
     val pageTransition = rememberTransition(pageTransitionState, label = "page")
     val backSpec = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+    // The page a back swipe or back button is revealing, or null. Set explicitly (not derived from the transition's own
+    // state) so the sheet and scrim are drawn from the very first frame of the first swipe.
+    var revealing by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(page) {
         val from = pageTransitionState.currentState
         if (from == page) return@LaunchedEffect
         // Only going back uses the spring, forward navigation keeps its own animation.
-        if (!bridge.reduceMotion && pageDepth(page) < pageDepth(from)) pageTransitionState.animateTo(page, backSpec)
-        else pageTransitionState.animateTo(page)
+        val back = !bridge.reduceMotion && pageDepth(page) < pageDepth(from)
+        if (back) revealing = page
+        try {
+            if (back) pageTransitionState.animateTo(page, backSpec) else pageTransitionState.animateTo(page)
+        } finally {
+            if (back) revealing = null
+        }
     }
     PredictiveBackHandler(enabled = page != "main") { progress ->
         val target = if (page == "licenses") "settings" else "main"
+        if (!bridge.reduceMotion) revealing = target
         try {
             progress.collect { pageTransitionState.seekTo(it.progress, target) }
-            page = target
+            page = target // the effect above settles the transition and then clears `revealing`
         } catch (e: CancellationException) {
-            pageTransitionState.animateTo(pageTransitionState.currentState, if (bridge.reduceMotion) null else backSpec)
+            try {
+                pageTransitionState.animateTo(pageTransitionState.currentState, if (bridge.reduceMotion) null else backSpec)
+            } finally {
+                revealing = null
+            }
         }
     }
     LaunchedEffect(bridge.onboarding) {
@@ -181,19 +194,18 @@ fun AirQuickApp(bridge: AppBridge) {
                             pageTransition.AnimatedContent(
                                 transitionSpec = { if (pageDepth(targetState) > pageDepth(initialState)) axisForward else iosBack },
                             ) { shownPage ->
-                                // Sub-pages are opaque sheets (so the page underneath is not seen through the one being
-                                // dragged away) and the page underneath is dimmed, fading in as it is revealed.
+                                // While going back, each page is an opaque sheet (so the page underneath is not seen through
+                                // the one being dragged away) and the page being revealed is dimmed, fading in as it appears.
                                 // All of this is read in the draw phase, so a swipe doesn't recompose the pages.
                                 val sheet = MaterialTheme.colorScheme.background
-                                val reduced = bridge.reduceMotion
                                 val scrim by transition.animateFloat(transitionSpec = { tween(IosBackDurationMs, easing = LinearEasing) }, label = "scrim") { state ->
                                     if (state == EnterExitState.PreEnter) IosBackScrimAlpha else 0f
                                 }
                                 Box(Modifier.fillMaxSize().drawWithContent {
-                                    // Every sub-page is always an opaque sheet, whichever transition state we are in.
-                                    if (pageDepth(shownPage) > 0) drawRect(sheet)
+                                    val under = revealing
+                                    if (under != null) drawRect(sheet)
                                     drawContent()
-                                    if (!reduced && pageDepth(shownPage) < pageDepth(pageTransition.currentState) && scrim > 0f) {
+                                    if (under != null && shownPage == under && scrim > 0f) {
                                         drawRect(Color.Black.copy(alpha = scrim))
                                     }
                                 }, contentAlignment = Alignment.TopCenter) {
