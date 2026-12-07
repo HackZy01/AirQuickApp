@@ -224,7 +224,8 @@ fun AirQuickApp(bridge: AppBridge) {
                                 }
                             }
                         }
-                        AnimatedVisibility(visible = page == "main", enter = aqSlideBarIn(), exit = aqSlideBarOut()) {
+                        // Also visible while a back swipe is revealing the main page, so the page underneath is complete.
+                        AnimatedVisibility(visible = page == "main" || pageTransition.targetState == "main", enter = aqSlideBarIn(), exit = aqSlideBarOut()) {
                             if (wide) ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, windowInsets = WindowInsets(0, 0, 0, 0), arrangement = ShortNavigationBarArrangement.Centered) {
                                 NavTabs.forEach { t ->
                                     ShortNavigationBarItem(iconPosition = NavigationItemIconPosition.Start, selected = tab == t.key, onClick = { tab = t.key }, icon = { NavTabIcon(t, tab == t.key) }, label = { Text(stringResource(t.label), fontSize = 14.sp) })
