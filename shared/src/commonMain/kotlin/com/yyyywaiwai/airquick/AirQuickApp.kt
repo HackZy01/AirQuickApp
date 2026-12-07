@@ -4,11 +4,15 @@ package com.yyyywaiwai.airquick
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
@@ -32,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.backhandler.PredictiveBackHandler
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.ImageBitmap
@@ -88,8 +93,13 @@ fun AirQuickApp(bridge: AppBridge) {
     // The page transition is seekable, so the swipe scrubs it and the page underneath shows through.
     val pageTransitionState = remember { SeekableTransitionState(page) }
     val pageTransition = rememberTransition(pageTransitionState, label = "page")
+    val backSpec = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
     LaunchedEffect(page) {
-        if (pageTransitionState.currentState != page) pageTransitionState.animateTo(page)
+        val from = pageTransitionState.currentState
+        if (from == page) return@LaunchedEffect
+        // Only going back uses the spring, forward navigation keeps its own animation.
+        if (!bridge.reduceMotion && pageDepth(page) < pageDepth(from)) pageTransitionState.animateTo(page, backSpec)
+        else pageTransitionState.animateTo(page)
     }
     PredictiveBackHandler(enabled = page != "main") { progress ->
         val target = if (page == "licenses") "settings" else "main"
@@ -97,7 +107,7 @@ fun AirQuickApp(bridge: AppBridge) {
             progress.collect { pageTransitionState.seekTo(it.progress, target) }
             page = target
         } catch (e: CancellationException) {
-            pageTransitionState.animateTo(pageTransitionState.currentState)
+            pageTransitionState.animateTo(pageTransitionState.currentState, if (bridge.reduceMotion) null else backSpec)
         }
     }
     LaunchedEffect(bridge.onboarding) {
@@ -135,6 +145,7 @@ fun AirQuickApp(bridge: AppBridge) {
         CompositionLocalProvider(LocalReduceMotion provides bridge.reduceMotion) {
             val onboardingTransition = aqOnboardingTransition()
             val (axisForward, axisBackward) = aqSharedAxisTransitions()
+            val iosBack = aqIosBackTransition(axisBackward)
             AnimatedContent(targetState = bridge.onboarding, transitionSpec = { onboardingTransition }, label = "onboarding") { shown ->
                 if (shown) OnboardingScreen(bridge.deviceType) { bridge.completeOnboarding() }
                 else Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -168,37 +179,47 @@ fun AirQuickApp(bridge: AppBridge) {
                         }
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                             pageTransition.AnimatedContent(
-                                transitionSpec = { if (pageDepth(targetState) > pageDepth(initialState)) axisForward else axisBackward },
+                                transitionSpec = { if (pageDepth(targetState) > pageDepth(initialState)) axisForward else iosBack },
                                 label = "page",
                             ) { shownPage ->
-                                if (shownPage == "main") {
-                                    AnimatedContent(
-                                        targetState = tab == "logs",
-                                        transitionSpec = { if (targetState) axisForward else axisBackward },
-                                        label = "logsTab",
-                                    ) { logs ->
-                                        if (logs) LogsContent(bridge)
-                                        else Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().verticalScroll(mainScroll).padding(horizontal = 16.dp).padding(top = 20.dp, bottom = 24.dp)) {
-                                            SectionLabel(stringResource(Res.string.display_name))
-                                            IdentityCard(bridge.deviceName, bridge.deviceType)
-                                            AnimatedContent(
-                                                targetState = tab,
-                                                transitionSpec = { if (tabIndex(targetState) > tabIndex(initialState)) axisForward else axisBackward },
-                                                label = "tab",
-                                            ) { shownTab ->
-                                                Column {
-                                                    if (shownTab == "receive") ReceiveContent(bridge) { page = "downloads"; bridge.command("listDownloads") }
-                                                    else SendContent(bridge)
+                                // The page underneath a back transition is dimmed and fades in as it is revealed.
+                                val underneath = pageDepth(shownPage) < pageDepth(pageTransition.currentState) && !bridge.reduceMotion
+                                val scrim by transition.animateFloat(transitionSpec = { tween(IosBackDurationMs, easing = LinearEasing) }, label = "scrim") { state ->
+                                    if (state == EnterExitState.PreEnter) IosBackScrimAlpha else 0f
+                                }
+                                Box(Modifier.fillMaxSize().drawWithContent {
+                                    drawContent()
+                                    if (underneath && scrim > 0f) drawRect(Color.Black.copy(alpha = scrim))
+                                }, contentAlignment = Alignment.TopCenter) {
+                                    if (shownPage == "main") {
+                                        AnimatedContent(
+                                            targetState = tab == "logs",
+                                            transitionSpec = { if (targetState) axisForward else axisBackward },
+                                            label = "logsTab",
+                                        ) { logs ->
+                                            if (logs) LogsContent(bridge)
+                                            else Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().verticalScroll(mainScroll).padding(horizontal = 16.dp).padding(top = 20.dp, bottom = 24.dp)) {
+                                                SectionLabel(stringResource(Res.string.display_name))
+                                                IdentityCard(bridge.deviceName, bridge.deviceType)
+                                                AnimatedContent(
+                                                    targetState = tab,
+                                                    transitionSpec = { if (tabIndex(targetState) > tabIndex(initialState)) axisForward else axisBackward },
+                                                    label = "tab",
+                                                ) { shownTab ->
+                                                    Column {
+                                                        if (shownTab == "receive") ReceiveContent(bridge) { page = "downloads"; bridge.command("listDownloads") }
+                                                        else SendContent(bridge)
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
-                                } else {
-                                    Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 20.dp, bottom = 24.dp)) {
-                                        when (shownPage) {
-                                            "downloads" -> Downloads(bridge)
-                                            "settings" -> Settings(bridge) { page = "licenses" }
-                                            else -> Licenses()
+                                    } else {
+                                        Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 20.dp, bottom = 24.dp)) {
+                                            when (shownPage) {
+                                                "downloads" -> Downloads(bridge)
+                                                "settings" -> Settings(bridge) { page = "licenses" }
+                                                else -> Licenses()
+                                            }
                                         }
                                     }
                                 }
@@ -234,6 +255,21 @@ private val NavTabs = listOf(
 @Composable
 private fun NavTabIcon(tab: NavTab, selected: Boolean) {
     Crossfade(selected, animationSpec = aqEffects()) { isSelected -> QIcon(if (isSelected) tab.filledIcon else tab.outlineIcon, stringResource(tab.label), 26) }
+}
+
+private const val IosBackDurationMs = 300
+private const val IosBackScrimAlpha = 0.4f
+
+// iOS-like back: the leaving page follows the finger, the page underneath parallaxes in from -30%.
+@Composable
+private fun aqIosBackTransition(reduced: ContentTransform): ContentTransform {
+    if (LocalReduceMotion.current) return reduced
+    return ContentTransform(
+        targetContentEnter = slideInHorizontally(tween(IosBackDurationMs, easing = LinearEasing)) { -(it * 3 / 10) },
+        initialContentExit = slideOutHorizontally(tween(IosBackDurationMs, easing = LinearEasing)) { it },
+        targetContentZIndex = -1f,
+        sizeTransform = null,
+    )
 }
 
 private fun pageDepth(page: String): Int = when (page) { "main" -> 0; "licenses" -> 2; else -> 1 }
