@@ -181,14 +181,21 @@ fun AirQuickApp(bridge: AppBridge) {
                             pageTransition.AnimatedContent(
                                 transitionSpec = { if (pageDepth(targetState) > pageDepth(initialState)) axisForward else iosBack },
                             ) { shownPage ->
-                                // The page underneath a back transition is dimmed and fades in as it is revealed.
-                                val underneath = pageDepth(shownPage) < pageDepth(pageTransition.currentState) && !bridge.reduceMotion
+                                // Going back, each page is an opaque sheet (so the page underneath is not seen through the
+                                // one being dragged away) and the page underneath is dimmed, fading in as it is revealed.
+                                // All of this is read in the draw phase, so a swipe doesn't recompose the pages.
+                                val sheet = MaterialTheme.colorScheme.background
+                                val reduced = bridge.reduceMotion
                                 val scrim by transition.animateFloat(transitionSpec = { tween(IosBackDurationMs, easing = LinearEasing) }, label = "scrim") { state ->
                                     if (state == EnterExitState.PreEnter) IosBackScrimAlpha else 0f
                                 }
                                 Box(Modifier.fillMaxSize().drawWithContent {
+                                    val goingBack = pageDepth(pageTransition.targetState) < pageDepth(pageTransition.currentState)
+                                    if (goingBack) drawRect(sheet)
                                     drawContent()
-                                    if (underneath && scrim > 0f) drawRect(Color.Black.copy(alpha = scrim))
+                                    if (goingBack && !reduced && pageDepth(shownPage) < pageDepth(pageTransition.currentState) && scrim > 0f) {
+                                        drawRect(Color.Black.copy(alpha = scrim))
+                                    }
                                 }, contentAlignment = Alignment.TopCenter) {
                                     if (shownPage == "main") {
                                         AnimatedContent(
